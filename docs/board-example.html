@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Offers board (example)</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:24px;color:#222}
+table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #ddd;padding:6px 8px;text-align:left;vertical-align:top;font-size:14px}
+th{background:#f4f4f4}.yes{color:#16794c;font-weight:600}.partial{color:#a06200;font-weight:600}.no{color:#a12;font-weight:600}
+select{margin:0 12px 12px 4px}
+</style></head><body>
+<h1>Offers board</h1>
+<p>Last update: <span id="upd"></span></p>
+<label>Fit<select id="ffit"><option value="">all</option><option>yes</option><option>partial</option><option>no</option></select></label>
+<label>Status<select id="fst"><option value="">all</option></select></label>
+<table><thead><tr><th>Added</th><th>Company</th><th>Role</th><th>Fit</th><th>Status</th><th>Where</th><th>Salary</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table>
+<script>
+const UPDATED = "2026-12-01T09:00:00-03:00";
+const ST = { new: "New", cv_ready: "CV ready", applied: "Applied", interview: "Interview", rejected: "Rejected", on_hold: "On hold", discarded: "Discarded" };
+const OFFERS = [
+  // NEW:
+  { co: "Example Corp", role: "Engineering Manager", fit: "partial", st: "cv_ready", added: "2026-12-01", url: "https://example.com/jobs/123", sal: "", where: "Remote, LATAM", why: "Backend EM role with a Node.js stack that matches. Gap: asks for deep React." },
+  { co: "Ejemplo SA", role: "Technical Lead", fit: "yes", st: "applied", added: "2026-11-30", url: "https://example.com/jobs/456", sal: "USD 7,000–8,000/month", where: "Remote, Argentina", why: "Hands-on TL on Java and AWS Lambda, both used in production." },
+  { co: "Sample Inc", role: "Staff Engineer", fit: "no", st: "discarded", added: "2026-11-29", url: "https://example.com/jobs/789", sal: "", where: "Hybrid, another city", why: "Hybrid 3 days a week; requires a language I have never used." },
+];
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+$("upd").textContent = UPDATED;
+for (const [k, v] of Object.entries(ST)) $("fst").add(new Option(v, k));
+function render() {
+  const f = $("ffit").value, s = $("fst").value;
+  $("rows").innerHTML = OFFERS.filter(o => (!f || o.fit === f) && (!s || o.st === s)).map(o =>
+    `<tr><td>${esc(o.added)}</td><td>${esc(o.co)}</td><td><a href="${esc(o.url)}">${esc(o.role)}</a></td>` +
+    `<td class="${o.fit}">${o.fit}</td><td>${ST[o.st]}</td><td>${esc(o.where)}</td><td>${esc(o.sal)}</td><td>${esc(o.why)}</td></tr>`).join("");
+}
+$("ffit").onchange = $("fst").onchange = render; render();
+</script></body></html>

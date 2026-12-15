@@ -1,0 +1,7 @@
+out/
+__pycache__/
+*.pyc
+*.onnx
+voices-*.bin
+*.mp3
+*.wav

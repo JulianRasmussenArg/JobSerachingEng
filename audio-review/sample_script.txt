@@ -1,0 +1,4 @@
+Repaso de una entrevista de ejemplo. Primero escuchás la pregunta, después una respuesta sugerida.
+QUESTION: Tell me about a time you improved how your team delivered software.
+ANSWER: We were missing sprint goals because work arrived unclear. I started a short refinement session with the product owner every week, and within two sprints we were hitting most of our commitments.
+Fijate que la respuesta tiene situación, acción y resultado, y que no inventa números.
