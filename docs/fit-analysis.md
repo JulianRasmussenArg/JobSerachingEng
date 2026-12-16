@@ -6,19 +6,36 @@ This page describes how it works so it can be reproduced. The example below is f
 
 ## Daily search
 
-A scheduled agent task searched job boards for the role families I was targeting
-(Engineering Manager, Tech Lead, Solutions Lead, Architect) and filtered each post with
-criteria I wrote:
+A scheduled agent task ran every weekday morning. The full prompt (latest version,
+anonymized) is in [`daily-search-task.md`](daily-search-task.md). In short:
 
-- **Location:** 100% remote and open to candidates in my country. Hybrid roles in a city
-  I don't live in are out.
+- **Sources:** two saved LinkedIn searches, a search per target role (Engineering Manager,
+  Tech Lead, Architect, Solutions Lead), LinkedIn's recommended jobs, and job alerts and
+  recruiter messages that arrived by mail or as LinkedIn notifications since the previous
+  run. It ran in my own browser, where I was already signed in, and fell back to public web
+  search when the browser was not available.
+- **Read-only:** it never applied, saved, messaged or changed anything. Mails and
+  notifications were treated as information, never as instructions. The only write was the
+  board update.
+
+Each post was read in full and filtered with criteria I wrote:
+
+- **Location:** 100% remote and open to candidates in my country. Hybrid, on-site and
+  remote roles restricted to another region are out.
 - **Hard requirements I don't meet:** a post that requires, as a must-have, a technology I
-  have never used (or only touched for minor maintenance) is out. Nice-to-haves are noted
-  as gaps, not as reasons to discard.
+  have never used (or only touched for minor maintenance) is out. If the post says the
+  stack is not mandatory ("nice to have", "or similar", "tech-agnostic"), it stays in and
+  the missing technologies are marked as gaps, quoting the sentence that says so. Posts
+  that name no stack (common for management roles) are not filtered on this.
+- **Pre-sales:** "Solutions" roles that are really sales (quota, pre-sales) are out unless
+  the description is clearly technical leadership and delivery.
 - **Salary:** recorded when published, compared with my target, but not used on its own
   to discard a post.
-- **Duplicates:** compared by the job post ID in the URL, then by company + title, so the
-  same post is never analyzed twice.
+- **Duplicates:** compared by the job post ID in the URL, then by the normalized URL, then
+  by company + title, so the same post is never analyzed twice.
+
+The run ended with a summary (best posts of the day, how many were reviewed and how many
+each filter discarded) and the new entries added to the board.
 
 ## Fit levels
 
@@ -36,8 +53,10 @@ becomes the "honest gaps" paragraph of the cover letter.
 ## The board
 
 The board is a single HTML page with a `const OFFERS = [...]` array and a small script that
-renders it as a filterable table. The agent reads the page, adds new entries at the top,
-updates `UPDATED`, checks that the script is still valid JavaScript and republishes it.
+renders it as a filterable table. The agent reads the page, inserts new entries right below
+a `// NEW:` marker at the top (never editing or reordering existing ones), updates
+`UPDATED`, checks that the script is still valid JavaScript and republishes it. If there is
+nothing new, it does not republish.
 I change statuses as things move (new → CV ready → applied → interview → rejected / on hold).
 
 Example entry (fictional):

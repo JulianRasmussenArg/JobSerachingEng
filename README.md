@@ -14,7 +14,7 @@ in this repo uses fictional sample data so it runs as-is.
 | Folder | What it does |
 |---|---|
 | `cv-generator/` | Builds a tailored CV and cover letter (English or Spanish) as HTML and prints them to PDF with headless Chrome. Fixed data lives in a profile; everything tailored per job lives in an offer dict. |
-| `docs/` | How the fit analysis and the daily search work (`fit-analysis.md`), plus a minimal working version of the offers board (`board-example.html`). |
+| `docs/` | The prompt of the scheduled daily search task (`daily-search-task.md`), how the fit analysis works (`fit-analysis.md`), and a minimal working version of the offers board (`board-example.html`). |
 | `audio-review/` | Turns an interview-review script (questions, suggested answers, notes) into an MP3 with local text-to-speech (kokoro-onnx), so I could review while walking. |
 | `coding-practice/` | 10 timed TypeScript algorithm exercises with test cases (including a large hidden case with a 1-second limit) and separate solutions, plus 16 critical-thinking questions. Written in Spanish, my native language. |
 
