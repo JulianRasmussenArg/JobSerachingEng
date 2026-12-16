@@ -1,7 +1,9 @@
 # The HTTP API (src/serve.ts). Build from agent/, because the agent reads agent/shared:
 #   cd agent && docker build -f typescript/Dockerfile -t jobagent-api .
 #   docker run -p 8080:8080 -e ANTHROPIC_API_KEY=... jobagent-api
-FROM node:24-slim
+# Official Node image from its Amazon ECR Public mirror, which needs no Docker Hub login
+# and has no anonymous pull limit.
+FROM public.ecr.aws/docker/library/node:24-slim
 
 WORKDIR /app/typescript
 COPY typescript/package.json typescript/package-lock.json ./
