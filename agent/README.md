@@ -80,6 +80,7 @@ agent/
 │   ├── system_prompt.md       the prompt template ({{placeholders}})
 │   ├── fit_analysis.schema.json   the output contract (JSON Schema)
 │   └── examples/              fictional job posts, one per rule
+├── typescript/                the same agent in TypeScript (see typescript/README.md)
 └── python/
     ├── requirements.txt
     ├── jobagent/
@@ -341,8 +342,14 @@ affect them.
 
 ## Porting to other languages
 
-The plan is to add `typescript/`, `java/` and `csharp/` next to `python/`. Everything in
-`shared/` is already language-neutral, so a port only needs to:
+| Language | Folder | Status |
+|---|---|---|
+| Python | [`python/`](python) | Reference implementation |
+| TypeScript | [`typescript/`](typescript) | Done: same CLI, same checks, same test cases ([README](typescript/README.md)) |
+| Java | `java/` | Planned |
+| C# | `csharp/` | Planned |
+
+Everything in `shared/` is language-neutral, so a port only needs to:
 
 1. Load `shared/candidate.json` (format: `shared/candidate.schema.json`) and build the
    profile text the same way as `candidate.profile_text()`.
@@ -351,10 +358,15 @@ The plan is to add `typescript/`, `java/` and `csharp/` next to `python/`. Every
    `shared/fit_analysis.schema.json` as the structured-output schema, the same model,
    effort and fallbacks.
 4. Port `checks.py`. It is about 80 lines of plain logic. Reuse
-   `tests/fixtures/good_analysis.json` and the same broken variants, so every language
-   passes the same test cases.
-5. Optionally port the profile commands. The LinkedIn export importer is plain CSV parsing
-   and can reuse `tests/fixtures/linkedin_export/`.
+   `python/tests/fixtures/good_analysis.json` and the same broken variants, so every
+   language passes the same test cases.
+5. Port the profile commands. The LinkedIn export importer is plain CSV parsing and can
+   reuse `python/tests/fixtures/linkedin_export/`.
+6. For PDFs, write the draft as an offer JSON and call `cv-generator/print_offer.py`.
+
+The TypeScript port adds cross-language tests that the next ports should copy. The prompt
+must be byte-for-byte equal to Python's, the output schema must have the same shape as the
+shared one, and saving the candidate file must produce the same bytes.
 
 ## Design decisions
 
@@ -384,4 +396,4 @@ The plan is to add `typescript/`, `java/` and `csharp/` next to `python/`. Every
   browser access (see [`docs/daily-search-task.md`](../docs/daily-search-task.md)). This
   agent starts from the post text.
 - Next: evals over `shared/examples` with real calls, a FastAPI `/analyze` endpoint
-  around `analyze()`, and the TypeScript, Java and C# ports.
+  around `analyze()`, and the Java and C# ports.
