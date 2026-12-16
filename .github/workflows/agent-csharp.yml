@@ -1,0 +1,35 @@
+name: agent (csharp)
+
+on:
+  push:
+    paths: ["agent/**", ".github/workflows/agent-csharp.yml"]
+  pull_request:
+    paths: ["agent/**", ".github/workflows/agent-csharp.yml"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent/csharp
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      # Python lets PromptTests and PyJsonTests compare output byte-for-byte with the Python agent.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r ../python/requirements.txt
+      - run: dotnet format JobAgent.slnx --verify-no-changes
+      - name: Build (warnings are errors)
+        run: dotnet build JobAgent.slnx
+      - name: Unit tests (no API key needed)
+        run: dotnet test --solution JobAgent.slnx --no-build
+      - name: Smoke test the CLI
+        run: dotnet run --project src/JobAgent --no-build -- profile validate
