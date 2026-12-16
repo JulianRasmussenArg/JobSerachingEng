@@ -1,0 +1,33 @@
+name: agent (typescript)
+
+on:
+  push:
+    paths: ["agent/**", "cv-generator/**", ".github/workflows/agent-typescript.yml"]
+  pull_request:
+    paths: ["agent/**", "cv-generator/**", ".github/workflows/agent-typescript.yml"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: ["22", "24"]
+    defaults:
+      run:
+        working-directory: agent/typescript
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+          cache-dependency-path: agent/typescript/package-lock.json
+      # Python lets prompt.test.ts compare the prompt byte-for-byte with the Python agent.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r ../python/requirements.txt
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Unit tests (no API key needed)
+        run: npm test

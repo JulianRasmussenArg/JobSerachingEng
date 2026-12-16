@@ -1,0 +1,23 @@
+{
+  "name": "jobagent",
+  "version": "1.0.0",
+  "description": "Job application agent: fit analysis with evidence, honest CV and cover letter drafts, guardrail checks. TypeScript port of agent/python.",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=22.18" },
+  "bin": { "jobagent": "src/cli.ts" },
+  "scripts": {
+    "jobagent": "node src/cli.ts",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
+    "fflate": "^0.8.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
+  }
+}
