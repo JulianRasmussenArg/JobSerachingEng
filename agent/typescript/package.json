@@ -8,6 +8,7 @@
   "bin": { "jobagent": "src/cli.ts" },
   "scripts": {
     "jobagent": "node src/cli.ts",
+    "serve": "node src/serve.ts",
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },

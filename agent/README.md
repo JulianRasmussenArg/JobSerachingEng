@@ -402,5 +402,7 @@ SDK takes the schema as JSON, so that port sends the shared file itself, made st
 - Fetching posts from job boards is not here. In my search that was a scheduled task with
   browser access (see [`docs/daily-search-task.md`](../docs/daily-search-task.md)). This
   agent starts from the post text.
-- Next: evals over `shared/examples` with real calls, a FastAPI `/analyze` endpoint
-  around `analyze()`.
+- The TypeScript version also runs as an HTTP API (`POST /analyze`, `npm run serve`),
+  with a Dockerfile and a Render Blueprint (`render.yaml`) to deploy it. See
+  [`typescript/README.md`](typescript/README.md#http-api).
+- Next: evals over `shared/examples` with real calls.

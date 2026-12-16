@@ -1,0 +1,5 @@
+typescript/node_modules
+**/out
+python
+java
+csharp

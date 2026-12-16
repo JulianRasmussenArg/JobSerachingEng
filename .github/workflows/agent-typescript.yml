@@ -2,9 +2,9 @@ name: agent (typescript)
 
 on:
   push:
-    paths: ["agent/**", "cv-generator/**", ".github/workflows/agent-typescript.yml"]
+    paths: ["agent/**", "cv-generator/**", "render.yaml", ".github/workflows/agent-typescript.yml"]
   pull_request:
-    paths: ["agent/**", "cv-generator/**", ".github/workflows/agent-typescript.yml"]
+    paths: ["agent/**", "cv-generator/**", "render.yaml", ".github/workflows/agent-typescript.yml"]
 
 jobs:
   test:
@@ -31,3 +31,17 @@ jobs:
       - run: npm run typecheck
       - name: Unit tests (no API key needed)
         run: npm test
+
+  docker:
+    # The image the HTTP API is deployed from (see agent/typescript/README.md, "Deploy").
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the API image
+        run: docker build -f agent/typescript/Dockerfile -t jobagent-api agent
+      - name: Start it and check /health and the token
+        run: |
+          docker run -d --name api -p 8080:8080 -e JOBAGENT_API_TOKEN=test jobagent-api
+          for i in $(seq 1 20); do curl -sf localhost:8080/health && break; sleep 1; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:8080/analyze -H 'Content-Type: application/json' -d '{"post":"x"}')" = 401
+          docker logs api
