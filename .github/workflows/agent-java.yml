@@ -1,0 +1,33 @@
+name: agent (java)
+
+on:
+  push:
+    paths: ["agent/**", ".github/workflows/agent-java.yml"]
+  pull_request:
+    paths: ["agent/**", ".github/workflows/agent-java.yml"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        java-version: ["21", "25"]
+    defaults:
+      run:
+        working-directory: agent/java
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java-version }}
+          cache: maven
+      # Python lets PromptTest and PyJsonTest compare output byte-for-byte with the Python agent.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r ../python/requirements.txt
+      - name: Unit tests and runnable JAR (no API key needed)
+        run: mvn --batch-mode package
+      - name: Smoke test the JAR
+        run: java -jar target/jobagent.jar profile validate

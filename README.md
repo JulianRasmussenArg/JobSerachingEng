@@ -13,7 +13,7 @@ in this repo uses fictional sample data so it runs as-is.
 
 | Folder | What it does |
 |---|---|
-| `agent/` | The agent as code: reads a job post, checks fit with evidence for every requirement, drafts a tailored CV and cover letter, and verifies its own answer with deterministic checks before printing PDFs. It also creates and edits the candidate profile, importing it from the LinkedIn data export or profile PDF. Implemented in Python and TypeScript, with the same CLI, checks and test cases. The prompt, profile and output schema are shared files, ready for the Java and C# ports. See [`agent/README.md`](agent/README.md). |
+| `agent/` | The agent as code: reads a job post, checks fit with evidence for every requirement, drafts a tailored CV and cover letter, and verifies its own answer with deterministic checks before printing PDFs. It also creates and edits the candidate profile, importing it from the LinkedIn data export or profile PDF. Implemented in Python, TypeScript and Java, with the same CLI, checks and test cases. The prompt, profile and output schema are shared files, ready for the C# port. See [`agent/README.md`](agent/README.md). |
 | `cv-generator/` | Builds a tailored CV and cover letter (English or Spanish) as HTML and prints them to PDF with headless Chrome. `print_offer.py` prints an offer JSON written by any agent port. Fixed data lives in a profile; everything tailored per job lives in an offer dict. |
 | `docs/` | The prompt of the scheduled daily search task (`daily-search-task.md`), how the fit analysis works (`fit-analysis.md`), and a minimal working version of the offers board (`board-example.html`). |
 | `audio-review/` | Turns an interview-review script (questions, suggested answers, notes) into an MP3 with local text-to-speech (kokoro-onnx), so I could review while walking. |
@@ -32,6 +32,8 @@ python -m unittest discover -s tests -t .   # 67 unit tests, no API key needed
 ```
 
 The TypeScript version (Node.js 22.18+) works the same way: `cd agent/typescript && npm install && node src/cli.ts analyze ../shared/examples/01-engineering-manager.txt`. Run its tests with `npm test`. See [`agent/typescript/README.md`](agent/typescript/README.md).
+
+The Java version (Java 21+, Maven) too: `cd agent/java && mvn package && java -jar target/jobagent.jar analyze ../shared/examples/01-engineering-manager.txt`. `mvn package` runs its 80 tests first. See [`agent/java/README.md`](agent/java/README.md).
 
 **CV and cover letter** (Python 3, Chrome or Chromium installed; no Python packages needed):
 
