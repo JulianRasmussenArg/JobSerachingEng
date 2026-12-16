@@ -1,0 +1,29 @@
+# Render Blueprint for the agent's HTTP API (agent/typescript/src/serve.ts).
+# New > Blueprint in Render, pick this repo, then fill in the secrets it asks for.
+# See agent/typescript/README.md, "Deploy".
+services:
+  - type: web
+    name: jobagent-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./agent/typescript/Dockerfile
+    dockerContext: ./agent
+    healthCheckPath: /health
+    autoDeploy: true
+    buildFilter:
+      paths: ["agent/typescript/**", "agent/shared/**"]
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false            # secret: entered in the dashboard, never in git
+      - key: JOBAGENT_PROFILE_JSON
+        sync: false            # optional: your real candidate file; empty uses the fictional sample
+      - key: JOBAGENT_API_TOKEN
+        sync: false            # optional: require a bearer token on /analyze
+      - key: ALLOWED_ORIGINS
+        sync: false            # optional: comma-separated sites allowed to call from a browser, or *
+      - key: RATE_LIMIT_PER_HOUR
+        value: "10"
+      - key: DAILY_LIMIT
+        value: "100"
+      - key: TRUST_PROXY
+        value: "1"

@@ -11,6 +11,8 @@ covers how the TypeScript version is built and how to run it.
 - [Requirements and setup](#requirements-and-setup)
 - [Usage](#usage)
 - [How the code maps to the Python version](#how-the-code-maps-to-the-python-version)
+- [HTTP API](#http-api)
+- [Deploy](#deploy)
 - [The Claude call](#the-claude-call)
 - [PDFs](#pdfs)
 - [Tests](#tests)
@@ -101,6 +103,7 @@ several profiles in memory.
 | `linkedin.ts` | `linkedin.py` | LinkedIn data export (CSV parser included) and profile PDF. |
 | `offer.ts` | `offer.py` | Draft to cv-generator offer. |
 | `cli.ts` | `__main__.py` | Command line. |
+| `server.ts`, `serve.ts` | — | HTTP API around `analyze()`, and its entry point. |
 | `paths.ts` | — | Locates `agent/shared` and the default profile. |
 | `index.ts` | `__init__.py` | Public API. |
 
@@ -111,6 +114,94 @@ Two small differences, both forced by the language:
   so tests never depend on `JOBAGENT_PROFILE`.
 - **PDFs go through Python.** The PDF builder is Python, so `--pdf` writes an offer JSON
   and calls `cv-generator/print_offer.py` (see below).
+
+## HTTP API
+
+`src/server.ts` puts `analyze()` behind HTTP, so a web page or another app can use the
+agent without holding a Claude API key. The key stays on the server.
+
+```
+ANTHROPIC_API_KEY=sk-ant-... npm run serve          # or: node src/serve.ts
+curl -X POST localhost:8080/analyze -H 'Content-Type: application/json' \
+     -d '{"post": "Engineering Manager, remote from Argentina...", "effort": "medium"}'
+```
+
+| Endpoint | What it does |
+|---|---|
+| `GET /` | Name, candidate, model and endpoints. |
+| `GET /health` | `{"status": "ok"}`, for the hosting platform's health check. |
+| `POST /analyze` | Body `{"post": "...", "effort": "low" \| "medium" \| "high"}` (effort optional, default `high`), or the post as `text/plain`. |
+
+A successful `/analyze` returns:
+
+```json
+{
+  "analysis": { "company": "...", "fit": "partial", "matches": [], "gaps": [], "draft": {} },
+  "issues": [],
+  "ok": true,
+  "offer": { "folder": "01 Northwind Freight", "...": "the draft in cv-generator format, only when ok" },
+  "model": "claude-opus-5-5",
+  "usage": { "input_tokens": 4100, "output_tokens": 2300 }
+}
+```
+
+Errors are JSON `{"error": "..."}`: `400` bad input, `401` missing or wrong token, `413`
+body or post too long, `415` wrong content type, `422` Claude declined the post, `429`
+over a limit (with `Retry-After`), `502`/`503` the Claude API failed. API error details
+and post text never reach the response or the logs.
+
+Every call spends money on your key, so the server protects it:
+
+| Variable | Default | What it does |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | — | The Claude API key. Required on a server. |
+| `JOBAGENT_PROFILE_JSON` | — | The candidate file's contents. Easier than a file on most hosts. |
+| `JOBAGENT_PROFILE` | `agent/shared/candidate.json` | Path to the candidate file. Without either variable the API answers for the fictional sample. |
+| `JOBAGENT_API_TOKEN` | — | When set, `/analyze` needs `Authorization: Bearer <token>`. |
+| `RATE_LIMIT_PER_HOUR` | `10` | Requests per client per hour (`0` turns it off). |
+| `DAILY_LIMIT` | `100` | Requests per day for the whole server, a cap on spend (`0` turns it off). |
+| `ALLOWED_ORIGINS` | — | Comma-separated sites allowed to call from a browser (CORS), or `*`. |
+| `TRUST_PROXY` | — | `1` to take the client address from `X-Forwarded-For`. Set it behind Render, Cloud Run or any load balancer, or every caller shares one limit. |
+| `PORT` | `8080` | Port to listen on. |
+
+Effort `xhigh` is not offered over HTTP, to keep the cost per request predictable. The
+limits live in memory, so they reset when the server restarts and count per instance; that
+is enough for a portfolio demo on one small instance. Also set a monthly spend limit on the
+key in the Claude Console.
+
+## Deploy
+
+The API ships as a Docker image (`Dockerfile`, built from `agent/` because it reads
+`agent/shared`):
+
+```
+cd agent
+docker build -f typescript/Dockerfile -t jobagent-api .
+docker run -p 8080:8080 -e ANTHROPIC_API_KEY=sk-ant-... jobagent-api
+```
+
+The image has only the production dependencies and runs the `.ts` sources directly
+(Node 24 strips the types), as the unprivileged `node` user.
+
+**Render (recommended for a portfolio demo).** The repo has a `render.yaml` Blueprint:
+
+1. Sign in to [Render](https://render.com) with GitHub and give it access to this repo.
+2. New > Blueprint, pick the repo. Render reads `render.yaml` and creates the
+   `jobagent-api` web service.
+3. Fill in the secrets it asks for: `ANTHROPIC_API_KEY` (required), and optionally
+   `JOBAGENT_PROFILE_JSON` (paste your real candidate file), `JOBAGENT_API_TOKEN` and
+   `ALLOWED_ORIGINS`.
+4. Deploy. The service gets a URL like `https://jobagent-api.onrender.com`; check
+   `/health`. Every push to `main` that touches `agent/typescript` or `agent/shared`
+   redeploys it.
+
+The free plan sleeps after 15 minutes without traffic, so the first request after a pause
+takes about a minute to wake it. A paid instance stays up.
+
+**Google Cloud Run** is a good alternative if you prefer it: it scales to zero and takes
+the same image: build and push it to Artifact Registry, then
+`gcloud run deploy jobagent-api --image ...`. Set the same variables, with the key in
+Secret Manager, and `TRUST_PROXY=1`.
 
 ## The Claude call
 
@@ -160,7 +251,7 @@ python ../../cv-generator/print_offer.py offer.json out
 ## Tests
 
 ```
-npm test            # node --test, 70 tests, no network or API key needed
+npm test            # node --test, 87 tests, no network or API key needed
 npm run typecheck   # tsc --noEmit, strict mode
 ```
 
@@ -176,6 +267,7 @@ the same cases.
 | `offer.test.ts` | Mapping to the cv-generator format. |
 | `profile.test.ts` | Validation, every edit, warnings and import merging. **Saving writes exactly the same bytes as Python**, so both CLIs can edit the same file. |
 | `linkedin.test.ts` | The export from a folder and from a ZIP, the CSV parser (quotes and line breaks), descriptions split into bullets, and the PDF path with a fake client. |
+| `server.test.ts` | The HTTP API with a fake `analyze()`: the response shape, plain-text posts, bad input, size limits, the token, per-client and daily limits (and that bad requests don't use them up), forwarded addresses, CORS, refusals and API errors without leaking details, and logs without post text. |
 | `cli.test.ts` | The text report matches Python's line for line, JSON, `--offer`, no PDFs when checks fail, usage errors, and the profile commands end to end. |
 
 ## Keeping the ports in sync

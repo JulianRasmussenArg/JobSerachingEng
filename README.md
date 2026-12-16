@@ -31,7 +31,7 @@ python -m jobagent analyze ../shared/examples/01-engineering-manager.txt --pdf o
 python -m unittest discover -s tests -t .   # 67 unit tests, no API key needed
 ```
 
-The TypeScript version (Node.js 22.18+) works the same way: `cd agent/typescript && npm install && node src/cli.ts analyze ../shared/examples/01-engineering-manager.txt`. Run its tests with `npm test`. See [`agent/typescript/README.md`](agent/typescript/README.md).
+The TypeScript version (Node.js 22.18+) works the same way: `cd agent/typescript && npm install && node src/cli.ts analyze ../shared/examples/01-engineering-manager.txt`. Run its tests with `npm test`. It also runs as a small HTTP API (`npm run serve`, then `POST /analyze` with the post text) that deploys to Render from `render.yaml` or to any container host from its Dockerfile, with the API key kept on the server. See [`agent/typescript/README.md`](agent/typescript/README.md).
 
 The Java version (Java 21+, Maven) too: `cd agent/java && mvn package && java -jar target/jobagent.jar analyze ../shared/examples/01-engineering-manager.txt`. `mvn package` runs its 80 tests first. See [`agent/java/README.md`](agent/java/README.md).
 
