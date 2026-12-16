@@ -1,0 +1,48 @@
+{
+  "company": "Northwind Freight",
+  "role": "Engineering Manager, Platform",
+  "location": "Remote, Latin America (contractor, USD)",
+  "salary": "",
+  "fit": "partial",
+  "reason": "Management, delivery and backend stack match. Gaps: React only for maintenance and no Terraform, both nice to have.",
+  "hard_filters_failed": [],
+  "matches": [
+    {"requirement": "3+ years managing software engineers", "evidence": "Engineering Manager at Globex Software, 2021-2024.", "source": "em"},
+    {"requirement": "Node.js / TypeScript backend", "evidence": "Built REST APIs and integrations in Node.js.", "source": "dev"},
+    {"requirement": "AWS (Lambda, API Gateway, RDS)", "evidence": "AWS Lambda, RDS and API Gateway in the skills list.", "source": "skills"}
+  ],
+  "gaps": [
+    {"requirement": "React", "mandatory": false, "note": "Only minor features and maintenance."},
+    {"requirement": "Terraform", "mandatory": false, "note": "Not in my experience."}
+  ],
+  "draft": {
+    "headline": "Engineering Manager · Backend Platforms & Remote Teams",
+    "summary": ["Engineering leader who managed several remote teams for international clients.", "Backend background in Node.js and Java on AWS."],
+    "competencies": [
+      {"name": "People leadership", "detail": "hiring, 1:1s, feedback and career growth"},
+      {"name": "Delivery", "detail": "roadmaps, KPIs and delivery metrics"},
+      {"name": "Backend", "detail": "REST APIs and integrations in Node.js and Java"}
+    ],
+    "bullets": [
+      {"role": "current", "bullets": ["Lead a team of 10 from planning through release.", "Set standards for code review, CI/CD and automated testing."]},
+      {"role": "em", "bullets": ["Hiring, 1:1s, feedback and career growth.", "Defined roadmaps, KPIs and delivery metrics."]}
+    ],
+    "skills": [
+      {"name": "Backend", "detail": "Node.js, Spring Boot, REST, GraphQL"},
+      {"name": "Cloud", "detail": "AWS (Lambda, RDS, API Gateway)"},
+      {"name": "Frontend", "detail": "React: minor features and maintenance only"}
+    ],
+    "letter": {
+      "language": "en",
+      "company": "Northwind Freight",
+      "role": "Engineering Manager, Platform",
+      "paragraphs": [
+        "I'm applying for the Engineering Manager, Platform role.",
+        "At Globex Software I managed several remote teams: hiring, 1:1s, roadmaps and delivery metrics.",
+        "Two honest gaps: my React work is limited to maintenance, and I haven't used Terraform.",
+        "I'd welcome the chance to talk."
+      ],
+      "gaps_paragraph": 2
+    }
+  }
+}

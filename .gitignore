@@ -5,3 +5,4 @@ __pycache__/
 voices-*.bin
 *.mp3
 *.wav
+agent/python/out/

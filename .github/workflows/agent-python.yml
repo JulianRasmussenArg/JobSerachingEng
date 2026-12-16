@@ -1,0 +1,25 @@
+name: agent (python)
+
+on:
+  push:
+    paths: ["agent/**", "cv-generator/**", ".github/workflows/agent-python.yml"]
+  pull_request:
+    paths: ["agent/**", "cv-generator/**", ".github/workflows/agent-python.yml"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.13"]
+    defaults:
+      run:
+        working-directory: agent/python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install -r requirements.txt
+      - name: Unit tests (no API key needed)
+        run: python -m unittest discover -s tests -t . -v

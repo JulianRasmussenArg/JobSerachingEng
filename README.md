@@ -13,12 +13,23 @@ in this repo uses fictional sample data so it runs as-is.
 
 | Folder | What it does |
 |---|---|
+| `agent/` | The agent as code: reads a job post, checks fit with evidence for every requirement, drafts a tailored CV and cover letter, and verifies its own answer with deterministic checks before printing PDFs. It also creates and edits the candidate profile, importing it from the LinkedIn data export or profile PDF. Python today; prompt, profile and output schema are shared files ready for TypeScript, Java and C# ports. See [`agent/README.md`](agent/README.md). |
 | `cv-generator/` | Builds a tailored CV and cover letter (English or Spanish) as HTML and prints them to PDF with headless Chrome. Fixed data lives in a profile; everything tailored per job lives in an offer dict. |
 | `docs/` | The prompt of the scheduled daily search task (`daily-search-task.md`), how the fit analysis works (`fit-analysis.md`), and a minimal working version of the offers board (`board-example.html`). |
 | `audio-review/` | Turns an interview-review script (questions, suggested answers, notes) into an MP3 with local text-to-speech (kokoro-onnx), so I could review while walking. |
 | `coding-practice/` | 10 timed TypeScript algorithm exercises with test cases (including a large hidden case with a 1-second limit) and separate solutions, plus 16 critical-thinking questions. Written in Spanish, my native language. |
 
 ## How to run it
+
+**Agent** (Python 3.10+, Claude API credentials via `ant auth login` or `ANTHROPIC_API_KEY`):
+
+```
+cd agent/python
+pip install -r requirements.txt
+python -m jobagent profile import-linkedin ~/Downloads/Basic_LinkedInDataExport.zip   # optional: your profile
+python -m jobagent analyze ../shared/examples/01-engineering-manager.txt --pdf out
+python -m unittest discover -s tests -t .   # 67 unit tests, no API key needed
+```
 
 **CV and cover letter** (Python 3, Chrome or Chromium installed; no Python packages needed):
 
@@ -28,7 +39,7 @@ python generate.py out
 ```
 
 This writes two sample applications to `out/`. To use it for real, replace
-`sample_profile.py` with your data and add one dict per job post to `offers_example.py`.
+`agent/shared/candidate.json` (read by `sample_profile.py`) with your data and add one dict per job post to `offers_example.py`.
 Set `CHROME=/path/to/chrome` if the binary isn't on your PATH.
 
 **Interview audio** (Python 3, ffmpeg):
