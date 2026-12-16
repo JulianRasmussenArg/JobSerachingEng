@@ -1,0 +1,20 @@
+Engineering Manager, Platform — Northwind Freight (fictional)
+Remote, Latin America (contractor, paid in USD). Overlap with US Eastern until 2 pm.
+
+Northwind builds the shipment-tracking APIs used by mid-size carriers in the US. You will
+manage two squads that own our public APIs and integrations.
+
+What you'll do
+- Hire, coach and grow engineers; run 1:1s and performance reviews.
+- Own delivery: planning, estimates, dependencies and delivery metrics.
+- Partner with product and with our US customer success team.
+- Push good engineering practices: code review, CI/CD, automated testing.
+
+Must have
+- 3+ years managing software engineers.
+- Backend experience with Node.js / TypeScript.
+- AWS (Lambda, API Gateway, RDS Postgres).
+
+Nice to have
+- React. Terraform.
+- Experience bringing AI coding tools into a team.

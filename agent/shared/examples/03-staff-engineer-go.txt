@@ -1,0 +1,10 @@
+Staff Backend Engineer (Go) — Lakeside Analytics (fictional)
+Hybrid: 3 days a week in our Austin, TX office.
+
+Requirements
+- 5+ years writing Go in production.
+- Kafka and event-driven systems at scale.
+- Kubernetes.
+- Authorized to work in the United States.
+
+Nice to have: mentoring engineers, Postgres.

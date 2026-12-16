@@ -1,0 +1,269 @@
+{
+  "$defs": {
+    "Draft": {
+      "properties": {
+        "headline": {
+          "title": "Headline",
+          "type": "string"
+        },
+        "summary": {
+          "description": "1-2 sentences",
+          "items": {
+            "type": "string"
+          },
+          "title": "Summary",
+          "type": "array"
+        },
+        "competencies": {
+          "description": "3-5 items",
+          "items": {
+            "$ref": "#/$defs/Item"
+          },
+          "title": "Competencies",
+          "type": "array"
+        },
+        "bullets": {
+          "items": {
+            "$ref": "#/$defs/RoleBullets"
+          },
+          "title": "Bullets",
+          "type": "array"
+        },
+        "skills": {
+          "description": "Skill categories, only skills from the profile",
+          "items": {
+            "$ref": "#/$defs/Item"
+          },
+          "title": "Skills",
+          "type": "array"
+        },
+        "letter": {
+          "$ref": "#/$defs/Letter"
+        }
+      },
+      "required": [
+        "headline",
+        "summary",
+        "competencies",
+        "bullets",
+        "skills",
+        "letter"
+      ],
+      "title": "Draft",
+      "type": "object"
+    },
+    "Gap": {
+      "properties": {
+        "requirement": {
+          "title": "Requirement",
+          "type": "string"
+        },
+        "mandatory": {
+          "description": "True if the post lists it as a must-have",
+          "title": "Mandatory",
+          "type": "boolean"
+        },
+        "note": {
+          "description": "Plain explanation of what is missing",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "requirement",
+        "mandatory",
+        "note"
+      ],
+      "title": "Gap",
+      "type": "object"
+    },
+    "Item": {
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "detail"
+      ],
+      "title": "Item",
+      "type": "object"
+    },
+    "Letter": {
+      "properties": {
+        "language": {
+          "enum": [
+            "en",
+            "es"
+          ],
+          "title": "Language",
+          "type": "string"
+        },
+        "company": {
+          "title": "Company",
+          "type": "string"
+        },
+        "role": {
+          "title": "Role",
+          "type": "string"
+        },
+        "paragraphs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Paragraphs",
+          "type": "array"
+        },
+        "gaps_paragraph": {
+          "description": "Index of the paragraph that names the gaps, or -1 if there are none",
+          "title": "Gaps Paragraph",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "language",
+        "company",
+        "role",
+        "paragraphs",
+        "gaps_paragraph"
+      ],
+      "title": "Letter",
+      "type": "object"
+    },
+    "Match": {
+      "properties": {
+        "requirement": {
+          "description": "Requirement as written in the post",
+          "title": "Requirement",
+          "type": "string"
+        },
+        "evidence": {
+          "description": "What in the profile proves it",
+          "title": "Evidence",
+          "type": "string"
+        },
+        "source": {
+          "description": "Role key the evidence comes from, or 'skills'",
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "requirement",
+        "evidence",
+        "source"
+      ],
+      "title": "Match",
+      "type": "object"
+    },
+    "RoleBullets": {
+      "properties": {
+        "role": {
+          "description": "Role key from the profile",
+          "title": "Role",
+          "type": "string"
+        },
+        "bullets": {
+          "description": "Reworded from that role only, most relevant first",
+          "items": {
+            "type": "string"
+          },
+          "title": "Bullets",
+          "type": "array"
+        }
+      },
+      "required": [
+        "role",
+        "bullets"
+      ],
+      "title": "RoleBullets",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "company": {
+      "title": "Company",
+      "type": "string"
+    },
+    "role": {
+      "title": "Role",
+      "type": "string"
+    },
+    "location": {
+      "description": "Work model and location as the post states them",
+      "title": "Location",
+      "type": "string"
+    },
+    "salary": {
+      "description": "Salary if published, else empty",
+      "title": "Salary",
+      "type": "string"
+    },
+    "fit": {
+      "enum": [
+        "yes",
+        "partial",
+        "no"
+      ],
+      "title": "Fit",
+      "type": "string"
+    },
+    "reason": {
+      "description": "1-2 sentences, names what is missing",
+      "title": "Reason",
+      "type": "string"
+    },
+    "hard_filters_failed": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Hard Filters Failed",
+      "type": "array"
+    },
+    "matches": {
+      "items": {
+        "$ref": "#/$defs/Match"
+      },
+      "title": "Matches",
+      "type": "array"
+    },
+    "gaps": {
+      "items": {
+        "$ref": "#/$defs/Gap"
+      },
+      "title": "Gaps",
+      "type": "array"
+    },
+    "draft": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Draft"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Null when fit is 'no'"
+    }
+  },
+  "required": [
+    "company",
+    "role",
+    "location",
+    "salary",
+    "fit",
+    "reason",
+    "hard_filters_failed",
+    "matches",
+    "gaps",
+    "draft"
+  ],
+  "title": "FitAnalysis",
+  "type": "object"
+}

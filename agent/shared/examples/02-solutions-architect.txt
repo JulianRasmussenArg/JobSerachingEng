@@ -1,0 +1,19 @@
+Solutions Architect, Intelligent Automation — Brightpath Consulting (fictional)
+100% remote, Americas. Contract, 40 h/week.
+
+Brightpath helps US enterprises roll out AI agents and automations safely. You will be the
+architecture authority on client programs.
+
+Responsibilities
+- Review designs for APIs, integrations, logging and guardrails of AI agents and automations.
+- Give go/no-go decisions before production and agree KPIs with business owners.
+- Present to client leadership.
+
+Requirements
+- 10+ years in software, including integrations.
+- Cloud architecture on Azure or AWS.
+- Strong stakeholder communication.
+
+Nice to have
+- RPA (UiPath or Power Automate).
+- AI agents or LLM features in production.
