@@ -82,6 +82,7 @@ agent/
 │   └── examples/              fictional job posts, one per rule
 ├── typescript/                the same agent in TypeScript (see typescript/README.md)
 ├── java/                      the same agent in Java (see java/README.md)
+├── csharp/                    the same agent in C# (see csharp/README.md)
 └── python/
     ├── requirements.txt
     ├── jobagent/
@@ -348,7 +349,7 @@ affect them.
 | Python | [`python/`](python) | Reference implementation |
 | TypeScript | [`typescript/`](typescript) | Done: same CLI, same checks, same test cases ([README](typescript/README.md)) |
 | Java | [`java/`](java) | Done: same CLI, same checks, same test cases ([README](java/README.md)) |
-| C# | `csharp/` | Planned |
+| C# | [`csharp/`](csharp) | Done: same CLI, same checks, same test cases ([README](csharp/README.md)) |
 
 Everything in `shared/` is language-neutral, so a port only needs to:
 
@@ -365,13 +366,14 @@ Everything in `shared/` is language-neutral, so a port only needs to:
    reuse `python/tests/fixtures/linkedin_export/`.
 6. For PDFs, write the draft as an offer JSON and call `cv-generator/print_offer.py`.
 
-The TypeScript and Java ports add cross-language tests that the next ports should copy.
+The TypeScript, Java and C# ports add cross-language tests that the next ports should copy.
 The prompt must be byte-for-byte equal to Python's, the output schema must have the same
 shape as the shared one, and saving the candidate file must produce the same bytes.
 
 Where the SDK derives the schema from typed models (Zod in TypeScript, records in Java),
 the shape test compares the schema the SDK actually sends with
-`shared/fit_analysis.schema.json`, so the contract is checked rather than copied.
+`shared/fit_analysis.schema.json`, so the contract is checked rather than copied. The C#
+SDK takes the schema as JSON, so that port sends the shared file itself, made strict.
 
 ## Design decisions
 
@@ -401,4 +403,4 @@ the shape test compares the schema the SDK actually sends with
   browser access (see [`docs/daily-search-task.md`](../docs/daily-search-task.md)). This
   agent starts from the post text.
 - Next: evals over `shared/examples` with real calls, a FastAPI `/analyze` endpoint
-  around `analyze()`, and the C# port.
+  around `analyze()`.
