@@ -14,6 +14,9 @@ The agent behind my job search, as code. Give it a job post and it:
 5. **Prints the PDFs** with the existing [`cv-generator`](../cv-generator), only if every
    check passed.
 
+It also manages the candidate profile it works from: create it by hand, import it from
+LinkedIn (the official data export, or the profile PDF), and edit it from the command line.
+
 A human (me) reviewed every result before anything was sent. The agent drafts and checks;
 it never applies on its own.
 
@@ -25,6 +28,7 @@ The candidate in this repo is fictional (Alex Sample). Everything runs as-is.
 - [Folder layout](#folder-layout)
 - [Setup](#setup)
 - [Usage](#usage)
+- [The candidate profile](#the-candidate-profile)
 - [The output contract](#the-output-contract)
 - [The guardrails](#the-guardrails)
 - [Tests](#tests)
@@ -72,6 +76,7 @@ agent/
 ├── README.md                  this file
 ├── shared/                    language-neutral: every implementation reads these
 │   ├── candidate.json         profile, skills, what the candidate lacks, search criteria
+│   ├── candidate.schema.json  the format of candidate.json (JSON Schema)
 │   ├── system_prompt.md       the prompt template ({{placeholders}})
 │   ├── fit_analysis.schema.json   the output contract (JSON Schema)
 │   └── examples/              fictional job posts, one per rule
@@ -86,8 +91,11 @@ agent/
     │   ├── schema.py          Pydantic model of the contract
     │   ├── checks.py          the guardrails
     │   ├── offer.py           analysis -> cv-generator offer dict
-    │   └── export_schema.py   regenerates shared/fit_analysis.schema.json
+    │   ├── profile.py         create, validate, edit and merge the candidate file
+    │   ├── linkedin.py        import from the LinkedIn data export or profile PDF
+    │   └── export_schema.py   regenerates the JSON Schemas in shared/
     └── tests/                 unit tests, no network needed
+        └── fixtures/          a hand-written answer and a fake LinkedIn export
 ```
 
 `cv-generator/sample_profile.py` also reads `shared/candidate.json`, so the CV the agent
@@ -112,7 +120,7 @@ Console account), or set `ANTHROPIC_API_KEY`. The SDK picks up either one.
 Run from `agent/python`:
 
 ```
-python -m jobagent ../shared/examples/01-engineering-manager.txt
+python -m jobagent analyze ../shared/examples/01-engineering-manager.txt
 ```
 
 ```
@@ -138,7 +146,8 @@ A real run words things differently each time.)*
 | `--effort` | `low`, `medium`, `high` (default) or `xhigh`. |
 
 The exit code is `0` when every check passed and `1` when there are issues. That makes the
-CLI easy to use in scripts and CI.
+CLI easy to use in scripts and CI. `python -m jobagent POST.txt` (without `analyze`) still
+works as a shortcut.
 
 ### As a library
 
@@ -163,6 +172,101 @@ def analyze_endpoint(body: PostIn):
 ```
 
 Pass `client=` to reuse an `anthropic.Anthropic` instance, or to inject a fake in tests.
+
+## The candidate profile
+
+Everything the agent knows about the candidate lives in one JSON file,
+`shared/candidate.json` by default. To keep your real profile out of git, put it anywhere
+else and point `JOBAGENT_PROFILE` at it:
+
+```
+export JOBAGENT_PROFILE=~/jobsearch/me.json        # Windows: set JOBAGENT_PROFILE=...
+```
+
+The file has four parts, described by `shared/candidate.schema.json`:
+
+| Part | What it holds | Where it comes from |
+|---|---|---|
+| `profile` | Name, contact, jobs (each with a short `key`, title, dates, intro and bullets), education, certifications, languages. This is what the CV prints. | LinkedIn import, or by hand |
+| `skills` | Skill categories the candidate can claim. | LinkedIn adds a "From LinkedIn" category; you curate the rest |
+| `not_in_profile`, `limited` | What the candidate lacks, and what they only know a little. The guardrails use these. | **Only you.** LinkedIn can't know your gaps. |
+| `criteria` | Work model, country to hire from, target roles, salary rule. | By hand |
+
+### Import from LinkedIn
+
+There are two ways, and both start from files LinkedIn gives you. Nothing logs in to
+LinkedIn or scrapes it, which its terms don't allow.
+
+**The data export (recommended).** On LinkedIn go to *Settings > Data privacy > Get a copy
+of your data*, and pick the data you want or the full archive. LinkedIn emails a ZIP, usually
+within minutes for the basic data. Import it as is:
+
+```
+python -m jobagent profile import-linkedin ~/Downloads/Basic_LinkedInDataExport.zip --dry-run
+python -m jobagent profile import-linkedin ~/Downloads/Basic_LinkedInDataExport.zip
+```
+
+This reads `Profile.csv`, `Positions.csv`, `Education.csv`, `Skills.csv`, `Languages.csv`,
+`Certifications.csv` and `Email Addresses.csv` with plain code: no model, no network, the
+same result every time. Each position's description becomes an intro line and bullets,
+split on line breaks and list markers. Column names are matched loosely because LinkedIn
+has changed them over time.
+
+**The profile PDF.** On your profile click *More > Save to PDF*, then:
+
+```
+python -m jobagent profile import-linkedin ~/Downloads/Profile.pdf
+```
+
+The PDF has no structure, so Claude reads it (`claude-opus-5-5`, low effort, structured
+output) and is told to copy facts exactly as written. Job keys are regenerated in code so
+they are always valid and unique. This needs API credentials. Check the result with
+`profile show`.
+
+**What an import changes.** It replaces the work history, education, certifications and
+languages. It keeps `not_in_profile`, `limited` and `criteria` as they are, keeps contact
+details the import doesn't have, and never overwrites a skill category you wrote. Run with
+`--dry-run` first to see the result without saving.
+
+### Edit from the command line
+
+```
+python -m jobagent profile init "Alex Sample"                 # empty profile (--force to replace)
+python -m jobagent profile show                               # readable view, numbered bullets
+python -m jobagent profile show --json
+python -m jobagent profile validate                           # schema check + warnings
+
+python -m jobagent profile set location "Springfield (Remote)"
+python -m jobagent profile set hire_from Argentina
+python -m jobagent profile set target_roles "Engineering Manager, Tech Lead"
+
+python -m jobagent profile add-job "Engineering Manager — Globex" "2021 – 2024" --key em
+python -m jobagent profile edit-job em --dates "2021 – 2025" --new-key globex-em
+python -m jobagent profile add-bullet globex-em "Defined roadmaps, KPIs and delivery metrics."
+python -m jobagent profile remove-bullet globex-em 2
+python -m jobagent profile remove-job globex-em
+
+python -m jobagent profile skill Backend "Node.js, Spring Boot, REST"
+python -m jobagent profile lack Go Terraform Kafka            # never claimed, always a gap
+python -m jobagent profile unlack Kafka
+python -m jobagent profile limit React "minor features and maintenance only"
+```
+
+Add `--file PATH` after `profile` to edit another file. Every change is validated before
+it is saved (job keys must be unique, lowercase letters, digits or `-`), and the file is
+written atomically. A bad edit prints `error: ...` and exits with code `2`.
+
+After every change the CLI prints **warnings** for things that are valid but will make the
+agent worse:
+
+- no jobs, or a job with no intro or bullets (nothing to cite),
+- no skills,
+- an empty `not_in_profile` (the agent can't know what you lack),
+- no country in `criteria.hire_from` (the remote filter needs it),
+- a technology that is both in `skills` and in `not_in_profile`.
+
+From Python, `jobagent.profile` has the same operations as plain functions (`load`,
+`save`, `add_job`, `update_job`, `lack`, `merge_imported`...), ready for a web API to reuse.
 
 ## The output contract
 
@@ -203,15 +307,18 @@ cd agent/python
 python -m unittest discover -s tests -t .
 ```
 
-39 tests, no network and no API key needed. Claude is replaced by a fake client.
+67 tests, no network and no API key needed. Claude is replaced by a fake client.
 
 | File | Covers |
 |---|---|
 | `test_checks.py` | Each guardrail, with a passing fixture and one broken variant per rule. |
-| `test_prompt.py` | The template is fully filled, lists every role key, keeps contact details out, and states the core rules. The shared JSON Schema matches the Pydantic model. |
+| `test_prompt.py` | The template is fully filled, lists every role key, keeps contact details out, and states the core rules. The shared JSON Schemas match the Pydantic models, and the shared candidate file is valid. |
 | `test_agent.py` | The request sent to the API (model, structured output, effort, fallbacks), refusals, truncated answers, and empty posts. |
 | `test_offer.py` | The mapping to `cv-generator` and the rendered CV and letter HTML. |
 | `test_cli.py` | Text and JSON reports, exit codes, and no PDFs when checks fail or the post was rejected. |
+| `test_profile.py` | Loading and saving without changes, validation (duplicate or malformed keys), every edit, the warnings, and how an import merges with an existing file. |
+| `test_linkedin.py` | The data export from a folder and from a ZIP (with a "Notes:" header block and a primary email), descriptions split into bullets, missing files, and the PDF path with a fake client. |
+| `test_cli_profile.py` | Building a profile from scratch with the CLI, `init` not overwriting, importing, `--dry-run`, and error exit codes. |
 
 The fixture `tests/fixtures/good_analysis.json` is a hand-written answer for example 01.
 Each test changes one field and checks that exactly the right issue appears.
@@ -221,20 +328,24 @@ real calls over the example posts, is the job of evals. Those are the next step 
 
 ## Using your own data
 
-1. Replace `shared/candidate.json` with your profile. Keep the `key` of each job short
-   (`current`, `em`...): the model cites it.
-2. Be strict with `not_in_profile` and `limited`. They are what keeps the drafts honest.
-3. Adjust `criteria` (work model, country, target roles).
-4. Run the tests: `test_checks.py` uses the sample profile, so update the fixture if you
-   change job keys.
+1. Set `JOBAGENT_PROFILE` to a file outside the repo, then import from LinkedIn or start with
+   `profile init` (see [The candidate profile](#the-candidate-profile)).
+2. Read the imported bullets and fix anything LinkedIn phrased loosely. The agent only
+   rewords what is there.
+3. Be strict with `profile lack` and `profile limit`. They are what keeps the drafts honest.
+4. Set `criteria` (work model, country, target roles), then run `profile validate` until
+   there are no warnings.
+
+The unit tests always use the fictional `shared/candidate.json`, so your file doesn't
+affect them.
 
 ## Porting to other languages
 
 The plan is to add `typescript/`, `java/` and `csharp/` next to `python/`. Everything in
 `shared/` is already language-neutral, so a port only needs to:
 
-1. Load `shared/candidate.json` and build the profile text the same way as
-   `candidate.profile_text()`.
+1. Load `shared/candidate.json` (format: `shared/candidate.schema.json`) and build the
+   profile text the same way as `candidate.profile_text()`.
 2. Fill `shared/system_prompt.md` by replacing each `{{name}}` placeholder.
 3. Call the Messages API with the official SDK for that language, using
    `shared/fit_analysis.schema.json` as the structured-output schema, the same model,
@@ -242,6 +353,8 @@ The plan is to add `typescript/`, `java/` and `csharp/` next to `python/`. Every
 4. Port `checks.py`. It is about 80 lines of plain logic. Reuse
    `tests/fixtures/good_analysis.json` and the same broken variants, so every language
    passes the same test cases.
+5. Optionally port the profile commands. The LinkedIn export importer is plain CSV parsing
+   and can reuse `tests/fixtures/linkedin_export/`.
 
 ## Design decisions
 
@@ -265,6 +378,8 @@ The plan is to add `typescript/`, `java/` and `csharp/` next to `python/`. Every
 
 - The checks are textual. A claim reworded without numbers or technology names (for
   example, overstating seniority) still needs a human eye.
+- The LinkedIn import reads only what LinkedIn exports. It can't tell what you *don't*
+  know, so `not_in_profile` and `limited` always need a human.
 - Fetching posts from job boards is not here. In my search that was a scheduled task with
   browser access (see [`docs/daily-search-task.md`](../docs/daily-search-task.md)). This
   agent starts from the post text.

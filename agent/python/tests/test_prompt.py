@@ -4,7 +4,6 @@ import unittest
 
 from jobagent.candidate import PROFILE, SHARED, role_keys
 from jobagent.prompt import system_prompt, user_message
-from jobagent.schema import FitAnalysis
 
 
 class Prompt(unittest.TestCase):
@@ -32,12 +31,18 @@ class Prompt(unittest.TestCase):
 
 
 class SharedSchema(unittest.TestCase):
-    def test_shared_json_schema_matches_the_python_model(self):
-        """Other languages read shared/fit_analysis.schema.json; it must not drift.
+    def test_shared_json_schemas_match_the_python_models(self):
+        """Other languages read the schemas in shared/; they must not drift.
         Regenerate with: python -m jobagent.export_schema"""
-        with open(os.path.join(SHARED, "fit_analysis.schema.json"), encoding="utf-8") as f:
-            self.assertEqual(json.load(f), FitAnalysis.model_json_schema())
+        from jobagent.export_schema import SCHEMAS
+        for name, model in SCHEMAS.items():
+            with open(os.path.join(SHARED, name), encoding="utf-8") as f:
+                self.assertEqual(json.load(f), model.model_json_schema(by_alias=True), name)
 
+    def test_shared_candidate_file_is_valid(self):
+        from jobagent.profile import CandidateFile
+        with open(os.path.join(SHARED, "candidate.json"), encoding="utf-8") as f:
+            CandidateFile.model_validate(json.load(f))
 
 if __name__ == "__main__":
     unittest.main()

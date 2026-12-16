@@ -1,4 +1,5 @@
-"""Loads the candidate and the search criteria from agent/shared/candidate.json.
+"""Loads the candidate and the search criteria from agent/shared/candidate.json
+(or the file named by the JOBAGENT_PROFILE environment variable).
 
 The same file feeds cv-generator, so the drafted CV and the printed PDF use the same
 work history. Replace it with your own data to use the agent for real.
@@ -10,7 +11,10 @@ import sys
 SHARED = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "shared"))
 CV_GENERATOR = os.path.normpath(os.path.join(SHARED, "..", "..", "cv-generator"))
 
-with open(os.path.join(SHARED, "candidate.json"), encoding="utf-8") as f:
+# Set JOBAGENT_PROFILE to use another candidate file (for example your real one, kept out of git).
+PATH = os.environ.get("JOBAGENT_PROFILE") or os.path.join(SHARED, "candidate.json")
+
+with open(PATH, encoding="utf-8") as f:
     _DATA = json.load(f)
 
 PROFILE = _DATA["profile"]

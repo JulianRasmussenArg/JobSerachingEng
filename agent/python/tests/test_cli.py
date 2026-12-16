@@ -15,7 +15,7 @@ POST = os.path.join(EXAMPLES, "01-engineering-manager.txt")
 
 def run(args, result):
     out = io.StringIO()
-    with mock.patch.object(cli, "analyze", return_value=result), contextlib.redirect_stdout(out):
+    with mock.patch("jobagent.analyze", return_value=result), contextlib.redirect_stdout(out):
         code = cli.main(args)
     return code, out.getvalue()
 

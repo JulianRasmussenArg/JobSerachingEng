@@ -13,7 +13,7 @@ in this repo uses fictional sample data so it runs as-is.
 
 | Folder | What it does |
 |---|---|
-| `agent/` | The agent as code: reads a job post, checks fit with evidence for every requirement, drafts a tailored CV and cover letter, and verifies its own answer with deterministic checks before printing PDFs. Python today; prompt, profile and output schema are shared files ready for TypeScript, Java and C# ports. See [`agent/README.md`](agent/README.md). |
+| `agent/` | The agent as code: reads a job post, checks fit with evidence for every requirement, drafts a tailored CV and cover letter, and verifies its own answer with deterministic checks before printing PDFs. It also creates and edits the candidate profile, importing it from the LinkedIn data export or profile PDF. Python today; prompt, profile and output schema are shared files ready for TypeScript, Java and C# ports. See [`agent/README.md`](agent/README.md). |
 | `cv-generator/` | Builds a tailored CV and cover letter (English or Spanish) as HTML and prints them to PDF with headless Chrome. Fixed data lives in a profile; everything tailored per job lives in an offer dict. |
 | `docs/` | The prompt of the scheduled daily search task (`daily-search-task.md`), how the fit analysis works (`fit-analysis.md`), and a minimal working version of the offers board (`board-example.html`). |
 | `audio-review/` | Turns an interview-review script (questions, suggested answers, notes) into an MP3 with local text-to-speech (kokoro-onnx), so I could review while walking. |
@@ -26,8 +26,9 @@ in this repo uses fictional sample data so it runs as-is.
 ```
 cd agent/python
 pip install -r requirements.txt
-python -m jobagent ../shared/examples/01-engineering-manager.txt --pdf out
-python -m unittest discover -s tests -t .   # 39 unit tests, no API key needed
+python -m jobagent profile import-linkedin ~/Downloads/Basic_LinkedInDataExport.zip   # optional: your profile
+python -m jobagent analyze ../shared/examples/01-engineering-manager.txt --pdf out
+python -m unittest discover -s tests -t .   # 67 unit tests, no API key needed
 ```
 
 **CV and cover letter** (Python 3, Chrome or Chromium installed; no Python packages needed):

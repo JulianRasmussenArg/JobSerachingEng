@@ -1,0 +1,201 @@
+{
+  "$defs": {
+    "Criteria": {
+      "properties": {
+        "work_model": {
+          "default": "100% remote",
+          "title": "Work Model",
+          "type": "string"
+        },
+        "hire_from": {
+          "default": "",
+          "title": "Hire From",
+          "type": "string"
+        },
+        "target_roles": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Target Roles",
+          "type": "array"
+        },
+        "salary_rule": {
+          "default": "Record the salary when published; never discard a post for salary alone.",
+          "title": "Salary Rule",
+          "type": "string"
+        }
+      },
+      "title": "Criteria",
+      "type": "object"
+    },
+    "Job": {
+      "properties": {
+        "key": {
+          "description": "Short id the model cites, e.g. 'current' or 'acme-em'",
+          "title": "Key",
+          "type": "string"
+        },
+        "title": {
+          "description": "'Role \u2014 Company', as printed on the CV",
+          "title": "Title",
+          "type": "string"
+        },
+        "dates": {
+          "title": "Dates",
+          "type": "string"
+        },
+        "intro": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Intro"
+        },
+        "bullets": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Bullets",
+          "type": "array"
+        }
+      },
+      "required": [
+        "key",
+        "title",
+        "dates"
+      ],
+      "title": "Job",
+      "type": "object"
+    },
+    "Profile": {
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "location": {
+          "default": "",
+          "title": "Location",
+          "type": "string"
+        },
+        "email": {
+          "default": "",
+          "title": "Email",
+          "type": "string"
+        },
+        "phone": {
+          "default": "",
+          "title": "Phone",
+          "type": "string"
+        },
+        "linkedin": {
+          "default": "",
+          "title": "Linkedin",
+          "type": "string"
+        },
+        "jobs": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Job"
+          },
+          "title": "Jobs",
+          "type": "array"
+        },
+        "education": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Education",
+          "type": "array"
+        },
+        "certifications": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Certifications",
+          "type": "array"
+        },
+        "languages": {
+          "default": [],
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Languages",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "Profile",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "_comment": {
+      "default": "",
+      "title": "Comment",
+      "type": "string"
+    },
+    "profile": {
+      "$ref": "#/$defs/Profile"
+    },
+    "skills": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "title": "Skills",
+      "type": "object"
+    },
+    "not_in_profile": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Not In Profile",
+      "type": "array"
+    },
+    "limited": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "title": "Limited",
+      "type": "object"
+    },
+    "criteria": {
+      "$ref": "#/$defs/Criteria",
+      "default": {
+        "work_model": "100% remote",
+        "hire_from": "",
+        "target_roles": [],
+        "salary_rule": "Record the salary when published; never discard a post for salary alone."
+      }
+    }
+  },
+  "required": [
+    "profile"
+  ],
+  "title": "CandidateFile",
+  "type": "object"
+}
