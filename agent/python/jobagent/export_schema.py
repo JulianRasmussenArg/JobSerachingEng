@@ -2,6 +2,7 @@
 
 - agent/shared/fit_analysis.schema.json  what the agent returns (from schema.py)
 - agent/shared/candidate.schema.json     the candidate file format (from profile.py)
+- agent/shared/tracker.schema.json       the applications tracker format (from tracker.py)
 
 Every implementation (Python, TypeScript, Java, C#) uses these as the contract.
 Run after changing either model:  python -m jobagent.export_schema
@@ -12,8 +13,10 @@ import os
 from .candidate import SHARED
 from .profile import CandidateFile
 from .schema import FitAnalysis
+from .tracker import Tracker
 
-SCHEMAS = {"fit_analysis.schema.json": FitAnalysis, "candidate.schema.json": CandidateFile}
+SCHEMAS = {"fit_analysis.schema.json": FitAnalysis, "candidate.schema.json": CandidateFile,
+           "tracker.schema.json": Tracker}
 
 if __name__ == "__main__":
     for name, model in SCHEMAS.items():

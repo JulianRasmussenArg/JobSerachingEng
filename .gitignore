@@ -6,3 +6,4 @@ voices-*.bin
 *.mp3
 *.wav
 agent/python/out/
+agent/shared/applications.json
