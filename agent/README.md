@@ -17,6 +17,11 @@ The agent behind my job search, as code. Give it a job post and it:
 It also manages the candidate profile it works from: create it by hand, import it from
 LinkedIn (the official data export, or the profile PDF), and edit it from the command line.
 
+After applying, it **tracks each application** by status (found, applied, interview,
+offer, rejected, discarded) with its next action, and **drafts a short follow-up** when a
+company hasn't answered in 10 days, at most two per application. It drafts the follow-up;
+it never sends it.
+
 A human (me) reviewed every result before anything was sent. The agent drafts and checks;
 it never applies on its own.
 
@@ -29,6 +34,7 @@ The candidate in this repo is fictional (Alex Sample). Everything runs as-is.
 - [Setup](#setup)
 - [Usage](#usage)
 - [The candidate profile](#the-candidate-profile)
+- [Tracking applications and follow-ups](#tracking-applications-and-follow-ups)
 - [The output contract](#the-output-contract)
 - [The guardrails](#the-guardrails)
 - [Tests](#tests)
@@ -79,6 +85,7 @@ agent/
 │   ├── candidate.schema.json  the format of candidate.json (JSON Schema)
 │   ├── system_prompt.md       the prompt template ({{placeholders}})
 │   ├── fit_analysis.schema.json   the output contract (JSON Schema)
+│   ├── tracker.schema.json    the format of the applications tracker (JSON Schema)
 │   └── examples/              fictional job posts, one per rule
 ├── typescript/                the same agent in TypeScript (see typescript/README.md)
 ├── java/                      the same agent in Java (see java/README.md)
@@ -96,6 +103,7 @@ agent/
     │   ├── offer.py           analysis -> cv-generator offer dict
     │   ├── profile.py         create, validate, edit and merge the candidate file
     │   ├── linkedin.py        import from the LinkedIn data export or profile PDF
+    │   ├── tracker.py         application statuses, next actions and follow-up drafts
     │   └── export_schema.py   regenerates the JSON Schemas in shared/
     └── tests/                 unit tests, no network needed
         └── fixtures/          a hand-written answer and a fake LinkedIn export
@@ -147,6 +155,7 @@ A real run words things differently each time.)*
 | `--pdf DIR` | Also print the CV and cover letter to PDF in `DIR` (only if every check passed). |
 | `--json` | Print the full analysis, the issues and token usage as JSON. |
 | `--effort` | `low`, `medium`, `high` (default) or `xhigh`. |
+| `--track` | Also add the post to the applications tracker as `found` (or `discarded` if it failed a hard filter). `--tracker PATH` picks the file. |
 
 The exit code is `0` when every check passed and `1` when there are issues. That makes the
 CLI easy to use in scripts and CI. `python -m jobagent POST.txt` (without `analyze`) still
@@ -271,6 +280,60 @@ agent worse:
 From Python, `jobagent.profile` has the same operations as plain functions (`load`,
 `save`, `add_job`, `update_job`, `lack`, `merge_imported`...), ready for a web API to reuse.
 
+## Tracking applications and follow-ups
+
+Analyzing a post is the start. The tracker follows what happens after: where each
+application stands, what the next step is and when, and when a silence deserves a
+follow-up. It keeps one JSON file, `shared/applications.json` by default (ignored by git),
+or the one in `JOBAGENT_TRACKER`. Its format is `shared/tracker.schema.json`.
+
+```
+python -m jobagent track add "Northwind Freight" "Engineering Manager" --status applied --contact "Dana Lee"
+python -m jobagent track list
+```
+
+```
+  [northwind-freight-engineering-manager] Engineering Manager at Northwind Freight · applied · next: Follow up if there's no reply (2026-12-11)  << follow-up due
+  [globex-tech-lead] Tech Lead at Globex · interview · next: Interview; follow up if there's no reply after it (2026-12-20)
+1 follow-up(s) due: run 'track follow-up' to draft them.
+```
+
+**Statuses.** `found` (not applied yet), `applied`, `interview`, `offer`, and at any point
+`rejected` (they said no) or `discarded` (I dropped it). Every move sets a default next
+action with a date, which `--next TEXT --on DATE` replaces. Every change goes to the
+application's history with its date.
+
+| Command | What it does |
+|---|---|
+| `track add COMPANY ROLE` | Add an application, as `found` or with `--status applied`. Options: `--url`, `--contact`, `--id`, `--date`, `--note`. |
+| `track status ID STATUS` | Move it. For `interview`, `--date` is the interview date. |
+| `track reply ID` | They answered: the next message is mine, so no follow-up is due. |
+| `track wrote ID` | I wrote to them (an answer, a thank-you). The 10-day clock starts again. It doesn't count as a follow-up. |
+| `track follow-up [ID]` | Print a draft for every follow-up that is due, or for one application. `--lang en\|es`, `--name` for the signature (default: the profile's name). |
+| `track sent ID` | Record that I sent the follow-up. |
+| `track list [--all]` | Open applications, soonest next action first. `--all` adds the closed ones. |
+| `track show ID [--json]`, `track note ID TEXT`, `track remove ID` | Read, annotate, delete. |
+
+Dates are `YYYY-MM-DD` and default to today. `list`, `show` and `follow-up` take `--today`
+to see the state on another day.
+
+**The follow-up rules**, in code (`tracker.py`), not in a prompt:
+
+- A follow-up is due when the application is `applied` or `interview`, the last message
+  was mine, and 10 days passed without an answer (`FOLLOW_UP_AFTER_DAYS`).
+- At most two per application, whatever its status (`MAX_FOLLOW_UPS`). After the second,
+  the next action becomes deciding whether to close it.
+- After an interview the clock starts on the interview date, so nothing is due before it.
+- The draft is a fixed, short template in English or Spanish: the first asks for an update,
+  the second also asks them to say so if the process moved on, and after an interview it
+  thanks them for the conversation. It uses the contact's first name when there is one.
+- **Nothing is sent.** `follow-up` only prints; I send it myself and then run `track sent`.
+
+The follow-up is a template, not a call to Claude, on purpose: it is two or three
+sentences, it must never invent anything, and it has to work offline and give the same
+text every time. From Python, `jobagent.tracker` has the same operations as plain
+functions with the date as a parameter, ready for a web API to reuse.
+
 ## The output contract
 
 `shared/fit_analysis.schema.json` is the single source of truth for what the agent returns,
@@ -310,7 +373,7 @@ cd agent/python
 python -m unittest discover -s tests -t .
 ```
 
-67 tests, no network and no API key needed. Claude is replaced by a fake client.
+96 tests, no network and no API key needed. Claude is replaced by a fake client.
 
 | File | Covers |
 |---|---|
@@ -322,6 +385,8 @@ python -m unittest discover -s tests -t .
 | `test_profile.py` | Loading and saving without changes, validation (duplicate or malformed keys), every edit, the warnings, and how an import merges with an existing file. |
 | `test_linkedin.py` | The data export from a folder and from a ZIP (with a "Notes:" header block and a primary email), descriptions split into bullets, missing files, and the PDF path with a fake client. |
 | `test_cli_profile.py` | Building a profile from scratch with the CLI, `init` not overwriting, importing, `--dry-run`, and error exit codes. |
+| `test_tracker.py` | Each status move and its next action, replies, when a follow-up is due (10 days, two at most, not before an interview), the drafts in both languages, and saving without changes. |
+| `test_cli_track.py` | An application from applying to its last follow-up through the CLI, drafting without changing anything, errors, and `analyze --track`. |
 
 The fixture `tests/fixtures/good_analysis.json` is a hand-written answer for example 01.
 Each test changes one field and checks that exactly the right issue appears.
@@ -346,7 +411,7 @@ affect them.
 
 | Language | Folder | Status |
 |---|---|---|
-| Python | [`python/`](python) | Reference implementation |
+| Python | [`python/`](python) | Reference implementation. The applications tracker (`track`) is only here for now. |
 | TypeScript | [`typescript/`](typescript) | Done: same CLI, same checks, same test cases ([README](typescript/README.md)) |
 | Java | [`java/`](java) | Done: same CLI, same checks, same test cases ([README](java/README.md)) |
 | C# | [`csharp/`](csharp) | Done: same CLI, same checks, same test cases ([README](csharp/README.md)) |
@@ -405,4 +470,8 @@ SDK takes the schema as JSON, so that port sends the shared file itself, made st
 - The TypeScript version also runs as an HTTP API (`POST /analyze`, `npm run serve`),
   with a Dockerfile and a Render Blueprint (`render.yaml`) to deploy it. See
   [`typescript/README.md`](typescript/README.md#http-api).
+- The applications tracker is in Python only. Porting it means reading and writing
+  `shared/tracker.schema.json` and reusing the cases in `tests/test_tracker.py`.
+- The tracker doesn't read email. Updating it from the companies' answers in Gmail, with
+  drafts of the replies, would be the first step that needs tools in a loop.
 - Next: evals over `shared/examples` with real calls.

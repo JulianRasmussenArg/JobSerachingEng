@@ -3,7 +3,8 @@
 The pipeline I used for my own job search in late 2026, built with a coding agent (Claude).
 It finds and filters job posts, scores how well each one fits my profile, keeps a board of
 every offer I analyzed, and produces a tailored CV and cover letter as PDFs for the ones I
-decide to apply to. It also includes the tools I used to prepare for interviews and a
+decide to apply to. Then it tracks each application by status and drafts a follow-up when
+a company goes quiet. It also includes the tools I used to prepare for interviews and a
 timed coding assessment.
 
 All personal data, real CV content, companies and recruiters have been removed. Everything
@@ -13,7 +14,7 @@ in this repo uses fictional sample data so it runs as-is.
 
 | Folder | What it does |
 |---|---|
-| `agent/` | The agent as code: reads a job post, checks fit with evidence for every requirement, drafts a tailored CV and cover letter, and verifies its own answer with deterministic checks before printing PDFs. It also creates and edits the candidate profile, importing it from the LinkedIn data export or profile PDF. Implemented in Python, TypeScript, Java and C#, with the same CLI, checks and test cases. The prompt, profile and output schema are shared files that every version reads. See [`agent/README.md`](agent/README.md). |
+| `agent/` | The agent as code: reads a job post, checks fit with evidence for every requirement, drafts a tailored CV and cover letter, and verifies its own answer with deterministic checks before printing PDFs. It also creates and edits the candidate profile, importing it from the LinkedIn data export or profile PDF, and tracks each application by status with its next action, drafting a follow-up after 10 days without an answer (two at most, never sent by the agent). Implemented in Python, TypeScript, Java and C#, with the same CLI, checks and test cases. The prompt, profile and output schema are shared files that every version reads. See [`agent/README.md`](agent/README.md). |
 | `cv-generator/` | Builds a tailored CV and cover letter (English or Spanish) as HTML and prints them to PDF with headless Chrome. `print_offer.py` prints an offer JSON written by any agent port. Fixed data lives in a profile; everything tailored per job lives in an offer dict. |
 | `docs/` | The prompt of the scheduled daily search task (`daily-search-task.md`), how the fit analysis works (`fit-analysis.md`), and a minimal working version of the offers board (`board-example.html`). |
 | `audio-review/` | Turns an interview-review script (questions, suggested answers, notes) into an MP3 with local text-to-speech (kokoro-onnx), so I could review while walking. |
@@ -28,7 +29,8 @@ cd agent/python
 pip install -r requirements.txt
 python -m jobagent profile import-linkedin ~/Downloads/Basic_LinkedInDataExport.zip   # optional: your profile
 python -m jobagent analyze ../shared/examples/01-engineering-manager.txt --pdf out
-python -m unittest discover -s tests -t .   # 67 unit tests, no API key needed
+python -m jobagent track add "Example Corp" "Tech Lead" --status applied   # then: track list, track follow-up
+python -m unittest discover -s tests -t .   # 96 unit tests, no API key needed
 ```
 
 The TypeScript version (Node.js 22.18+) works the same way: `cd agent/typescript && npm install && node src/cli.ts analyze ../shared/examples/01-engineering-manager.txt`. Run its tests with `npm test`. It also runs as a small HTTP API (`npm run serve`, then `POST /analyze` with the post text) that deploys to Render from `render.yaml` or to any container host from its Dockerfile, with the API key kept on the server. See [`agent/typescript/README.md`](agent/typescript/README.md).
