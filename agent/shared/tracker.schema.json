@@ -1,0 +1,159 @@
+{
+  "$defs": {
+    "Application": {
+      "properties": {
+        "id": {
+          "description": "Short id used on the command line, e.g. 'acme-tech-lead'",
+          "title": "Id",
+          "type": "string"
+        },
+        "company": {
+          "title": "Company",
+          "type": "string"
+        },
+        "role": {
+          "title": "Role",
+          "type": "string"
+        },
+        "url": {
+          "default": "",
+          "title": "Url",
+          "type": "string"
+        },
+        "contact": {
+          "default": "",
+          "description": "Who to write to (name or email), if known",
+          "title": "Contact",
+          "type": "string"
+        },
+        "status": {
+          "default": "found",
+          "enum": [
+            "found",
+            "applied",
+            "interview",
+            "offer",
+            "rejected",
+            "discarded"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "created": {
+          "format": "date",
+          "title": "Created",
+          "type": "string"
+        },
+        "applied_on": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Applied On"
+        },
+        "last_contact": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Last message, from either side",
+          "title": "Last Contact"
+        },
+        "awaiting": {
+          "default": "me",
+          "description": "Who owes the next message",
+          "enum": [
+            "me",
+            "them"
+          ],
+          "title": "Awaiting",
+          "type": "string"
+        },
+        "next_action": {
+          "default": "",
+          "title": "Next Action",
+          "type": "string"
+        },
+        "next_action_on": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Next Action On"
+        },
+        "follow_ups": {
+          "default": 0,
+          "description": "Follow-ups sent so far",
+          "minimum": 0,
+          "title": "Follow Ups",
+          "type": "integer"
+        },
+        "history": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Event"
+          },
+          "title": "History",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "company",
+        "role",
+        "created"
+      ],
+      "title": "Application",
+      "type": "object"
+    },
+    "Event": {
+      "properties": {
+        "date": {
+          "format": "date",
+          "title": "Date",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "date",
+        "text"
+      ],
+      "title": "Event",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "applications": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Application"
+      },
+      "title": "Applications",
+      "type": "array"
+    }
+  },
+  "title": "Tracker",
+  "type": "object"
+}

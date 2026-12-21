@@ -2,13 +2,16 @@
 
     python -m jobagent analyze POST.txt [--pdf OUT_DIR] [--json] [--effort LEVEL]
     python -m jobagent profile COMMAND ...      (run 'profile -h' for the list)
+    python -m jobagent track COMMAND ...        (run 'track -h' for the list)
 
 'python -m jobagent POST.txt' still works as a shortcut for 'analyze'.
 The candidate file is agent/shared/candidate.json, or the one in JOBAGENT_PROFILE.
+The applications tracker is agent/shared/applications.json, or the one in JOBAGENT_TRACKER.
 Analyzing posts and reading a profile PDF need Claude API credentials
 (`ant auth login` or ANTHROPIC_API_KEY); every other profile command works offline.
 """
 import argparse
+import datetime
 import json
 import os
 import sys
@@ -44,6 +47,15 @@ def cmd_analyze(args):
         for i in r.issues:
             print("  ! " + i)
         print("Tokens: %d in, %d out (%s)" % (r.input_tokens, r.output_tokens, r.model))
+
+    if args.track:
+        from . import tracker as T
+        t = T.load(args.tracker)
+        app = T.add(t, a.company, a.role, _today(), note="fit %s: %s" % (a.fit, a.reason))
+        if a.fit == "no":
+            T.set_status(app, "discarded", _today(), note="failed a hard filter")
+        T.save(t, args.tracker)
+        print("tracked as '%s' (%s)" % (app.id, app.status))
 
     if args.pdf:
         if a.draft is None:
@@ -170,10 +182,139 @@ def cmd_profile(args):
     return 0
 
 
+# ---------- track ----------
+
+def _today():
+    return datetime.date.today()
+
+
+def _day(text):
+    try:
+        return datetime.date.fromisoformat(text)
+    except ValueError:
+        raise ValueError("dates are YYYY-MM-DD, got '%s'" % text)
+
+
+def _line(a, today):
+    from . import tracker as T
+    nxt = a.next_action or "nothing"
+    if a.next_action_on:
+        nxt += " (%s)" % a.next_action_on
+    flag = "  << follow-up due" if T.follow_up_due(a, today) else ""
+    return "  [%s] %s at %s · %s · next: %s%s" % (a.id, a.role, a.company, a.status, nxt, flag)
+
+
+def _sender(name):
+    if name is not None:
+        return name
+    from . import profile as P
+    try:
+        return P.load(P.DEFAULT_PATH).profile.name
+    except (OSError, ValueError):
+        return ""
+
+
+def _print_draft(d):
+    print("To: %s" % (d["to"] or "(add the recruiter's email or name)"))
+    print("Subject: %s" % d["subject"])
+    print()
+    print(d["body"])
+
+
+def cmd_track(args):
+    from . import tracker as T
+
+    path = args.file
+    t = T.load(path)
+    today = _day(args.today) if getattr(args, "today", None) else _today()
+    day = _day(args.date) if getattr(args, "date", None) else today
+
+    if args.cmd == "list":
+        apps = T.agenda(t, include_closed=args.all)
+        if not apps:
+            print("No applications yet. Add one with: track add COMPANY ROLE")
+            return 0
+        for a in apps:
+            print(_line(a, today))
+        n = len(T.due(t, today))
+        if n:
+            print("%d follow-up(s) due: run 'track follow-up' to draft them." % n)
+        return 0
+    if args.cmd == "show":
+        a = T.get(t, args.id)
+        if args.json:
+            print(json.dumps(a.model_dump(mode="json"), indent=2, ensure_ascii=False))
+            return 0
+        print(_line(a, today).strip())
+        for k in ("url", "contact"):
+            if getattr(a, k):
+                print("  %s: %s" % (k, getattr(a, k)))
+        print("  follow-ups sent: %d of %d" % (a.follow_ups, T.MAX_FOLLOW_UPS))
+        on = T.follow_up_on(a)
+        if on:
+            print("  follow-up due on: %s" % on)
+        for e in a.history:
+            print("  %s  %s" % (e.date, e.text))
+        return 0
+    if args.cmd == "follow-up":
+        if args.id:
+            a = T.get(t, args.id)
+            if not T.follow_up_due(a, today) and not args.force:
+                on = T.follow_up_on(a)
+                print("No follow-up due for '%s'%s. Use --force to draft one anyway." % (
+                    a.id, " until %s" % on if on else ""))
+                return 1
+            apps = [a]
+        else:
+            apps = T.due(t, today)
+            if not apps:
+                print("No follow-ups due.")
+                return 0
+        sender = _sender(args.name)
+        for i, a in enumerate(apps):
+            if i:
+                print("-" * 60)
+            print("[%s] follow-up %d of %d, last contact %s" % (a.id, a.follow_ups + 1, T.MAX_FOLLOW_UPS, a.last_contact))
+            _print_draft(T.draft_follow_up(a, sender, args.lang))
+        print("Drafts only: nothing was sent. After you send one, run: track sent ID")
+        return 0
+
+    if args.cmd == "add":
+        a = T.add(t, args.company, args.role, day, status=args.status, url=args.url, contact=args.contact,
+                  app_id=args.id, note=args.note)
+        print("added '%s'" % a.id)
+    else:
+        a = T.get(t, args.id)
+        if args.cmd == "status":
+            T.set_status(a, args.status, day, note=args.note)
+        elif args.cmd == "reply":
+            T.reply(a, day, note=args.note)
+        elif args.cmd == "wrote":
+            T.wrote(a, day, note=args.note)
+        elif args.cmd == "sent":
+            T.follow_up_sent(a, day)
+        elif args.cmd == "note":
+            T.add_note(a, day, args.text)
+        elif args.cmd == "remove":
+            T.remove(t, a.id)
+            T.save(t, path)
+            print("removed '%s'" % a.id)
+            return 0
+        if getattr(args, "next", None) is not None:
+            T.set_next(a, args.next, _day(args.on) if args.on else None)
+        elif getattr(args, "on", None):
+            raise ValueError("--on needs --next")
+    t = T.Tracker.model_validate(t.model_dump())  # re-validate after the edit
+    T.save(t, path)
+    print(_line(a, today))
+    return 0
+
+
 # ---------- parser ----------
 
 def parser():
     from .profile import DEFAULT_PATH
+    from .tracker import DEFAULT_PATH as TRACKER_PATH, STATUSES
 
     ap = argparse.ArgumentParser(prog="python -m jobagent", description="Job application agent.")
     sub = ap.add_subparsers(dest="command", required=True)
@@ -183,6 +324,8 @@ def parser():
     a.add_argument("--pdf", metavar="DIR", help="also print the CV and cover letter to PDF in DIR")
     a.add_argument("--json", action="store_true", help="print the full analysis as JSON")
     a.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh"])
+    a.add_argument("--track", action="store_true", help="also add the post to the applications tracker")
+    a.add_argument("--tracker", default=TRACKER_PATH, help="tracker file (default: %(default)s)")
 
     p = sub.add_parser("profile", help="create, import, show and edit the candidate profile")
     p.add_argument("--file", default=DEFAULT_PATH, help="candidate file (default: %(default)s)")
@@ -229,16 +372,67 @@ def parser():
     x = ps.add_parser("limit", help="mark a technology as limited; an empty note removes it")
     x.add_argument("tech")
     x.add_argument("note")
+
+    tr = sub.add_parser("track", help="follow each application by status, next action and follow-ups")
+    tr.add_argument("--file", default=TRACKER_PATH, help="tracker file (default: %(default)s)")
+    ts = tr.add_subparsers(dest="cmd", required=True)
+
+    def changes(x, date_help="when it happened (default: today)"):
+        x.add_argument("--date", metavar="YYYY-MM-DD", help=date_help)
+        x.add_argument("--note", default="")
+        x.add_argument("--next", metavar="TEXT", help="replace the default next action")
+        x.add_argument("--on", metavar="YYYY-MM-DD", help="date of the next action (with --next)")
+
+    x = ts.add_parser("list", help="open applications, soonest next action first")
+    x.add_argument("--all", action="store_true", help="include rejected and discarded")
+    x.add_argument("--today", metavar="YYYY-MM-DD")
+    x = ts.add_parser("show", help="one application with its history")
+    x.add_argument("id")
+    x.add_argument("--json", action="store_true")
+    x.add_argument("--today", metavar="YYYY-MM-DD")
+    x = ts.add_parser("add", help="add an application (status found unless --status applied)")
+    x.add_argument("company")
+    x.add_argument("role")
+    x.add_argument("--status", default="found", choices=["found", "applied"])
+    x.add_argument("--id", help="custom id (default: from company and role)")
+    x.add_argument("--url", default="")
+    x.add_argument("--contact", default="", help="recruiter's name or email")
+    changes(x)
+    x = ts.add_parser("status", help="move to %s" % ", ".join(STATUSES))
+    x.add_argument("id")
+    x.add_argument("status", choices=STATUSES)
+    changes(x, "when it happened; for interview, the interview date (default: today)")
+    x = ts.add_parser("reply", help="they answered: the next message is yours")
+    x.add_argument("id")
+    changes(x)
+    x = ts.add_parser("wrote", help="you wrote to them (not a follow-up): now you wait")
+    x.add_argument("id")
+    changes(x)
+    x = ts.add_parser("follow-up", help="draft the follow-ups that are due (drafts only, never sends)")
+    x.add_argument("id", nargs="?")
+    x.add_argument("--lang", default="en", choices=["en", "es"])
+    x.add_argument("--name", help="your name for the signature (default: from the profile)")
+    x.add_argument("--force", action="store_true", help="draft one for ID even if it isn't due")
+    x.add_argument("--today", metavar="YYYY-MM-DD")
+    x = ts.add_parser("sent", help="record that you sent the follow-up for ID")
+    x.add_argument("id")
+    x.add_argument("--date", metavar="YYYY-MM-DD")
+    x = ts.add_parser("note", help="add a note to the history")
+    x.add_argument("id")
+    x.add_argument("text")
+    x.add_argument("--date", metavar="YYYY-MM-DD")
+    x = ts.add_parser("remove")
+    x.add_argument("id")
     return ap
 
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] not in ("analyze", "profile", "-h", "--help"):
+    if argv and argv[0] not in ("analyze", "profile", "track", "-h", "--help"):
         argv.insert(0, "analyze")  # shortcut: python -m jobagent POST.txt
     args = parser().parse_args(argv)
     try:
-        return cmd_analyze(args) if args.command == "analyze" else cmd_profile(args)
+        return {"analyze": cmd_analyze, "profile": cmd_profile, "track": cmd_track}[args.command](args)
     except (KeyError, IndexError, ValueError) as e:
         print("error: %s" % (e.args[0] if e.args else e), file=sys.stderr)
         return 2
