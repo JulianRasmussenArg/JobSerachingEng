@@ -135,7 +135,8 @@ Anyone can use the agent from a browser, with nothing to install:
    a CV doesn't say: the country they work from, the kind of job they would take, and the
    technologies they have never used, which is the list the checks enforce.
 2. **Paste a job post** and check the fit. The answer shows the verdict, the evidence for
-   each requirement, the gaps, and both drafts.
+   each requirement, the gaps, and both drafts. When a hard
+   filter fails there are no drafts, and the page says so and why.
 3. **Download the CV and the cover letter** as PDFs, only when every check passed.
 
 Without a CV at hand, a visitor can check a post against the server's own candidate, or
