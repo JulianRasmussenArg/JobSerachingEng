@@ -80,3 +80,18 @@ describe("cover letter", () => {
     assert.deepEqual(run(GOOD), []);
   });
 });
+
+describe("drafts asked for although a hard filter failed", () => {
+  const ruledOut = (changes: Record<string, unknown> = {}) => good({ fit: "no", hard_filters_failed: ["Hybrid in Austin"], ...changes });
+  const anyway = (d: unknown) => check(parse(d), sample(), { draftAnyway: true });
+  test("are accepted, and must be there", () => {
+    assert.deepEqual(anyway(ruledOut()), []);
+    assert.deepEqual(anyway(ruledOut({ draft: null })), ["no draft, although it was asked for"]);
+  });
+  test("the letter has to name what rules the job out", () => {
+    const d = ruledOut({ gaps: [] });
+    d.draft.letter.gaps_paragraph = -1;
+    d.draft.letter.paragraphs.splice(2, 1);
+    assert.deepEqual(anyway(d), ["a hard filter failed but the cover letter has no paragraph naming it"]);
+  });
+});

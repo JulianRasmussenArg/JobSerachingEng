@@ -56,3 +56,12 @@ test("an answer that never matched the schema throws Incomplete", async () => {
 test("an empty post throws", async () => {
   await assert.rejects(analyze("   ", { client: fakeClient(GOOD), candidate }), /empty job post/);
 });
+
+test("draftAnyway asks for the drafts without touching the usual prompt", async () => {
+  const ruledOut = { ...GOOD, fit: "no", hard_filters_failed: ["Hybrid"] };
+  const client = fakeClient(ruledOut);
+  assert.equal((await analyze("post", { client, candidate, draftAnyway: true })).ok, true);
+  assert.equal((await analyze("post", { client, candidate })).ok, false);
+  const [anyway, usual] = client.calls.map((c) => c.system);
+  assert.ok(anyway.startsWith(usual) && anyway.includes("wants the CV and cover letter anyway"));
+});

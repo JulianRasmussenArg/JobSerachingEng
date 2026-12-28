@@ -3,7 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { check } from "./checks.ts";
 import { load, type CandidateFile } from "./profile.ts";
-import { systemPrompt, userMessage } from "./prompt.ts";
+import { DRAFT_ANYWAY, systemPrompt, userMessage } from "./prompt.ts";
 import { FitAnalysis } from "./schema.ts";
 
 /** The model that analyzes posts. Haiku by default, to keep a public demo cheap; set JOBAGENT_MODEL to use another. */
@@ -48,6 +48,8 @@ export interface AnalyzeOptions {
   candidate?: CandidateFile;
   effort?: Effort;
   model?: string;
+  /** Write the drafts even if a hard filter fails. The verdict and the other checks stay the same. */
+  draftAnyway?: boolean;
 }
 
 /** Analyze one job post. Throws Refused if Claude declines; API errors propagate. */
@@ -59,7 +61,7 @@ export async function analyze(postText: string, opts: AnalyzeOptions = {}): Prom
   const response = await client.beta.messages.parse({
     model,
     max_tokens: 16000,
-    system: systemPrompt(candidate),
+    system: systemPrompt(candidate) + (opts.draftAnyway ? DRAFT_ANYWAY : ""),
     messages: [{ role: "user", content: userMessage(postText) }],
     output_config: { effort: opts.effort ?? "high", format: betaZodOutputFormat(FitAnalysis) },
     ...fallbackParams(model),
@@ -68,7 +70,7 @@ export async function analyze(postText: string, opts: AnalyzeOptions = {}): Prom
   if (response.stop_reason !== "end_turn" || response.parsed_output == null)
     throw new Incomplete(`the answer was cut off or could not be parsed (stop_reason=${response.stop_reason})`);
   const analysis = FitAnalysis.parse(response.parsed_output);
-  const issues = check(analysis, candidate);
+  const issues = check(analysis, candidate, { draftAnyway: opts.draftAnyway });
   return {
     analysis, issues, ok: issues.length === 0, model: response.model,
     inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens,

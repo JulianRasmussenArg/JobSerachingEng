@@ -18,6 +18,17 @@ export function systemPrompt(c: CandidateFile): string {
   return TEMPLATE.replace(/\{\{(\w+)\}\}/g, (m, k: string) => values[k] ?? m);
 }
 
+/**
+ * Added to the system prompt when the person saw what rules a job out and asked for the drafts
+ * anyway. Only this version has it, so it isn't in the shared template.
+ */
+export const DRAFT_ANYWAY = `
+The candidate has seen that a hard filter may rule this job out and wants the CV and cover letter anyway. For this request only:
+- Judge the fit and list hard_filters_failed exactly as above. Asking for drafts doesn't change the verdict.
+- Always write the draft, even when fit is "no". Every rule for claims still applies.
+- The gaps paragraph of the letter also names, plainly, whatever rules the job out: a missing must-have technology, the work model or the location. Always give its index in gaps_paragraph. Mention technologies the candidate lacks only there.
+`;
+
 export function userMessage(post: string): string {
   return `Analyze this job post and draft the application.\n\n<job_post>\n${post}\n</job_post>`;
 }

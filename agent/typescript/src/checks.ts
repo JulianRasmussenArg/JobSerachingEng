@@ -23,7 +23,12 @@ function termRx(t: string): RegExp {
   return new RegExp(`(?<![\\w.#])${escape(t)}(?![\\w#+])`);
 }
 
-export function check(a: FitAnalysis, c: CandidateFile): string[] {
+export interface CheckOptions {
+  /** The person saw that a hard filter failed and asked for the drafts anyway. Every other rule still holds. */
+  draftAnyway?: boolean;
+}
+
+export function check(a: FitAnalysis, c: CandidateFile, { draftAnyway = false }: CheckOptions = {}): string[] {
   const issues: string[] = [];
   const keys = new Set(roleKeys(c));
   const terms = c.not_in_profile.map((t) => [t, termRx(t)] as const);
@@ -31,8 +36,9 @@ export function check(a: FitAnalysis, c: CandidateFile): string[] {
 
   if (a.fit === "no" && !a.hard_filters_failed.length) issues.push("fit is 'no' but no hard filter is listed");
   if (a.hard_filters_failed.length && a.fit !== "no") issues.push(`a hard filter failed but fit is '${a.fit}'`);
-  if (a.fit === "no" && a.draft !== null) issues.push("drafted an application for a post that failed a hard filter");
+  if (a.fit === "no" && a.draft !== null && !draftAnyway) issues.push("drafted an application for a post that failed a hard filter");
   if (a.fit !== "no" && a.draft === null) issues.push("no draft for a post that passed the filters");
+  if (a.fit === "no" && a.draft === null && draftAnyway) issues.push("no draft, although it was asked for");
 
   for (const m of a.matches)
     if (!keys.has(m.source) && m.source !== "skills") issues.push(`match '${m.requirement}' cites unknown source '${m.source}'`);
@@ -62,6 +68,8 @@ export function check(a: FitAnalysis, c: CandidateFile): string[] {
   const L = d.letter;
   if (a.gaps.length && !(L.gaps_paragraph >= 0 && L.gaps_paragraph < L.paragraphs.length))
     issues.push("there are gaps but the cover letter has no paragraph naming them");
+  else if (!a.gaps.length && a.hard_filters_failed.length && !(L.gaps_paragraph >= 0 && L.gaps_paragraph < L.paragraphs.length))
+    issues.push("a hard filter failed but the cover letter has no paragraph naming it");
   L.paragraphs.forEach((p, i) => {
     if (i !== L.gaps_paragraph)
       for (const t of claims(p)) issues.push(`cover letter paragraph ${i + 1} mentions '${t}' outside the gaps paragraph`);

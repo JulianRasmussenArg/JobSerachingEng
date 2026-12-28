@@ -6,8 +6,11 @@
  *   GET  /api       what this service is, its endpoints and limits, as JSON
  *   GET  /health    liveness probe for the hosting platform
  *   POST /profile   a CV file (PDF, .docx, text or LinkedIn export ZIP) as the raw body -> a candidate
- *   POST /analyze   {"post": "...", "effort": "low" | "medium" | "high", "candidate": {...}}  (or the post as text/plain)
+ *   POST /analyze   {"post": "...", "effort": "low" | "medium" | "high", "candidate": {...}, "draft_anyway": false}  (or the post as text/plain)
  *   POST /pdf       {"kind": "cv" | "letter", "analysis": {...}, "candidate": {...}, "date": "YYYY-MM-DD"} -> a PDF
+ *
+ * "draft_anyway": true asks for the drafts even when a hard filter fails. /pdf needs it too, to
+ * print them. The verdict and every other check stay the same.
  *
  * Without "candidate", /analyze and /pdf use the server's own candidate.
  *
@@ -35,7 +38,7 @@ import { parseCandidate, ProfileError, type CandidateFile } from "./profile.ts";
 import { FitAnalysis } from "./schema.ts";
 import { loadSite, SITE_HEADERS } from "./site.ts";
 
-export type AnalyzeFn = (post: string, opts: { candidate: CandidateFile; effort: Effort }) => Promise<AnalysisResult>;
+export type AnalyzeFn = (post: string, opts: { candidate: CandidateFile; effort: Effort; draftAnyway: boolean }) => Promise<AnalysisResult>;
 
 export type ReadCvFn = (file: CvFile) => Promise<Imported>;
 
@@ -51,7 +54,7 @@ export interface ApiOptions {
   allowedOrigins?: string[];
   /** Requests per client per hour that reach Claude. 0 turns the limit off. Default 10. */
   perClientPerHour?: number;
-  /** Analyses per day for the whole server, to cap spend. 0 turns it off. Default 2. */
+  /** Analyses per day for the whole server, to cap spend. 0 turns it off. Default 10. */
   perDay?: number;
   /** CVs read by Claude per day for the whole server. Far cheaper than an analysis, so counted apart. 0 turns it off. Default 10. */
   importsPerDay?: number;
@@ -163,7 +166,7 @@ export function createApi(o: ApiOptions): Server {
   const maxProfile = o.maxProfileChars ?? 40_000;
   const efforts = o.efforts ?? ["low", "medium", "high"];
   const perClient = new Limiter(o.perClientPerHour ?? 10, HOUR, now);
-  const perDay = new Limiter(o.perDay ?? 2, DAY, now);
+  const perDay = new Limiter(o.perDay ?? 10, DAY, now);
   const importsPerDay = new Limiter(o.importsPerDay ?? 10, DAY, now);
   const free = new Limiter(o.freePerClientPerHour ?? 120, HOUR, now);
   const site = loadSite();
@@ -230,6 +233,12 @@ export function createApi(o: ApiOptions): Server {
     return data as Record<string, unknown>;
   }
 
+  function draftAnywayOf(data: Record<string, unknown>): boolean {
+    const v = data.draft_anyway ?? false;
+    if (typeof v !== "boolean") throw new HttpError(400, "'draft_anyway' must be true or false");
+    return v;
+  }
+
   /** The visitor's candidate, or null when the request doesn't bring one. */
   function visitorCandidate(data: unknown): CandidateFile | null {
     if (data === undefined || data === null) return null;
@@ -282,10 +291,11 @@ export function createApi(o: ApiOptions): Server {
       throw new HttpError(400, `'effort' must be one of: ${efforts.join(", ")}`);
     const candidate = visitorCandidate((data as { candidate?: unknown }).candidate) ?? o.candidate;
 
+    const draftAnyway = draftAnywayOf(data);
     const refund = takePaid(req, perDay, "the daily limit of this demo is used up, try again tomorrow");
     let r: AnalysisResult;
     try {
-      r = await o.analyze(post, { candidate, effort: effort as Effort });
+      r = await o.analyze(post, { candidate, effort: effort as Effort, draftAnyway });
     } catch (e) {
       if (e instanceof Anthropic.APIError && e.status) refund(); // an error status is never billed
       throw e;
@@ -313,7 +323,7 @@ export function createApi(o: ApiOptions): Server {
     if (!parsed.success) throw new HttpError(400, "'analysis' must be the analysis that /analyze returned");
     const visitor = visitorCandidate(data.candidate);
     // The checks run again here, so no PDF leaves with a claim they would have stopped.
-    if (!parsed.data.draft || check(parsed.data, visitor ?? o.candidate).length)
+    if (!parsed.data.draft || check(parsed.data, visitor ?? o.candidate, { draftAnyway: draftAnywayOf(data) }).length)
       throw new HttpError(422, "there is no draft that passed every check, so there is nothing to print");
 
     // The server's own candidate is a real person: anyone can print this, so leave their contact details out.
@@ -350,15 +360,17 @@ export function createApi(o: ApiOptions): Server {
         service: "jobagent",
         description: "Reads a job post, checks fit against one candidate profile with evidence, drafts a tailored CV and cover letter, and verifies the draft with deterministic checks.",
         candidate: o.candidate.profile.name,
+        // So the page can say "Engineering Manager" where an answer cites the role key.
+        roles: Object.fromEntries(o.candidate.profile.jobs.map((j) => [j.key, j.title])),
         model: MODEL,
         token_required: Boolean(o.token),
         limits: { post_chars: maxPost, upload_bytes: maxUpload },
-        analyses: { per_day: o.perDay ?? 2, left_today: perDay.left("all") },
+        analyses: { per_day: o.perDay ?? 10, left_today: perDay.left("all") },
         endpoints: {
           "GET /": "the web page",
           "POST /profile": { body: "a CV: PDF, .docx, text or LinkedIn export ZIP" },
-          "POST /analyze": { body: { post: "job post text", effort: efforts.join(" | "), candidate: "optional, the candidate from /profile" } },
-          "POST /pdf": { body: { kind: "cv | letter", analysis: "from /analyze", candidate: "optional", date: "optional, YYYY-MM-DD" } },
+          "POST /analyze": { body: { post: "job post text", effort: efforts.join(" | "), candidate: "optional, the candidate from /profile", draft_anyway: "optional, true to get drafts when a hard filter fails" } },
+          "POST /pdf": { body: { kind: "cv | letter", analysis: "from /analyze", candidate: "optional", date: "optional, YYYY-MM-DD", draft_anyway: "as sent to /analyze" } },
           "GET /health": {},
         },
         source: "https://github.com/JulianRasmussenArg/JobSerachingEng/tree/main/agent",

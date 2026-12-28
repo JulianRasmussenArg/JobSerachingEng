@@ -24,12 +24,14 @@ async function start(opts: Partial<ApiOptions> = {}) {
   const calls: { post: string; effort: string }[] = [];
   const candidates: CandidateFile[] = [];
   const cvs: CvFile[] = [];
+  const anyway: boolean[] = [];
   const logs: string[] = [];
   const server = createApi({
     candidate,
     analyze: async (post, o) => {
       calls.push({ post, effort: o.effort });
       candidates.push(o.candidate);
+      anyway.push(o.draftAnyway);
       return result();
     },
     readCv: async (file) => {
@@ -43,7 +45,7 @@ async function start(opts: Partial<ApiOptions> = {}) {
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   servers.push(server);
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { url, calls, candidates, cvs, logs };
+  return { url, calls, candidates, cvs, anyway, logs };
 }
 
 const json = (body: unknown, headers: Record<string, string> = {}) => ({
@@ -58,6 +60,7 @@ describe("info", () => {
     assert.equal(info.candidate, "Alex Sample");
     assert.ok(info.endpoints["POST /analyze"]);
     assert.equal(info.token_required, false);
+    assert.equal(info.roles.em, "Engineering Manager — Globex Software");
   });
   test("unknown path and wrong method", async () => {
     const { url } = await start();
@@ -336,19 +339,40 @@ describe("POST /pdf", () => {
   });
 });
 
+describe("drafts for a job that is ruled out", () => {
+  const ruledOut = { ...GOOD, fit: "no", hard_filters_failed: ["Hybrid in Austin"] };
+  test("only when asked for, and it uses up an analysis", async () => {
+    const { url, anyway } = await start({ perDay: 2 });
+    assert.equal((await fetch(`${url}/analyze`, json({ post: POST, draft_anyway: "yes" }))).status, 400);
+    assert.equal((await fetch(`${url}/analyze`, json({ post: POST }))).status, 200);
+    assert.equal((await fetch(`${url}/analyze`, json({ post: POST, draft_anyway: true }))).status, 200);
+    assert.equal((await fetch(`${url}/analyze`, json({ post: POST, draft_anyway: true }))).status, 429);
+    assert.deepEqual(anyway, [false, true]);
+  });
+  test("their PDFs need the same request, and the other checks still hold", async () => {
+    const { url } = await start();
+    const status = async (b: object) => (await fetch(`${url}/pdf`, json({ kind: "letter", ...b }))).status;
+    assert.equal(await status({ analysis: ruledOut }), 422);
+    assert.equal(await status({ analysis: ruledOut, draft_anyway: true }), 200);
+    const lie = structuredClone(ruledOut);
+    lie.draft.headline = "Terraform expert";
+    assert.equal(await status({ analysis: lie, draft_anyway: true }), 422);
+  });
+});
+
 describe("what is left today", () => {
   const left = async (url: string) => (await (await fetch(`${url}/api`)).json()).analyses;
-  test("two a day by default, counting down and back up the next day", async () => {
+  test("ten a day by default, counting down and back up the next day", async () => {
     let t = 0;
-    const { url } = await start({ perDay: undefined, now: () => t });
-    assert.deepEqual(await left(url), { per_day: 2, left_today: 2 });
+    const { url } = await start({ perDay: undefined, perClientPerHour: 0, now: () => t });
+    assert.deepEqual(await left(url), { per_day: 10, left_today: 10 });
     await fetch(`${url}/analyze`, json({ post: POST }));
-    assert.equal((await left(url)).left_today, 1);
-    await fetch(`${url}/analyze`, json({ post: POST }));
+    assert.equal((await left(url)).left_today, 9);
+    for (let i = 0; i < 9; i++) await fetch(`${url}/analyze`, json({ post: POST }));
     assert.equal((await left(url)).left_today, 0);
     assert.equal((await fetch(`${url}/analyze`, json({ post: POST }))).status, 429);
     t = 24 * 3_600_000;
-    assert.equal((await left(url)).left_today, 2);
+    assert.equal((await left(url)).left_today, 10);
   });
   test("an API error status gives the analysis back; an incomplete answer doesn't", async () => {
     let error: Error = Anthropic.APIError.generate(529, undefined, "overloaded", new Headers());
