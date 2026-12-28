@@ -28,6 +28,6 @@ services:
       - key: IMPORT_DAILY_LIMIT
         value: "10"            # CVs read by Claude per day, all visitors together
       - key: JOBAGENT_MODEL
-        value: claude-haiku-5-5   # to change the model, edit this line
+        value: claude-haiku-5-5   # to change it, also check the service's Environment tab
       - key: TRUST_PROXY
         value: "1"
