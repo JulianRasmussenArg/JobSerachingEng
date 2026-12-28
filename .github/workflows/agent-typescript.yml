@@ -38,7 +38,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build the API image
-        run: docker build -f agent/typescript/Dockerfile -t jobagent-api agent
+        run: |
+          # The registry limits anonymous downloads per address, and GitHub's runners share
+          # theirs. Wait and retry only the base image, so a broken build still fails at once.
+          for wait in 15 30 60 0; do
+            docker pull -q public.ecr.aws/docker/library/node:24-slim && break
+            sleep $wait
+          done
+          docker build -f agent/typescript/Dockerfile -t jobagent-api agent
       - name: Start it and check /health and the token
         run: |
           docker run -d --name api -p 8080:8080 -e JOBAGENT_API_TOKEN=test jobagent-api
