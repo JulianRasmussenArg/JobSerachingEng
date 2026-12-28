@@ -8,6 +8,7 @@ import { emptyForm, missing, newJobKey, toCandidate, toForm, WORK_MODELS, type P
 
 interface Info {
   candidate: string;
+  roles: Record<string, string>;
   token_required: boolean;
   limits: { post_chars: number; upload_bytes: number };
   analyses: { per_day: number; left_today: number | null };
@@ -29,7 +30,7 @@ const list = (items: Child[]) => h("ul", {}, ...items.map((i) => h("li", {}, i))
 
 const STORE = "jobagent";
 let form: ProfileForm | null = null;
-let info: Info = { candidate: "Sample candidate", token_required: false, limits: { post_chars: 20_000, upload_bytes: 5 * 1024 * 1024 }, analyses: { per_day: 0, left_today: null } };
+let info: Info = { candidate: "Sample candidate", roles: {}, token_required: false, limits: { post_chars: 20_000, upload_bytes: 5 * 1024 * 1024 }, analyses: { per_day: 0, left_today: null } };
 
 function remember() {
   try {
@@ -197,9 +198,50 @@ function clearCv() {
 
 const FIT = { yes: "Good fit", partial: "Partial fit", no: "Not a fit" } as const;
 
-/** `examplePost` is set for a saved example, and shown with it. */
-function showAnswer({ analysis: a, issues, ok }: Answer, candidate: CandidateFile | null, examplePost?: string) {
-  const title = (key: string) => key === "skills" ? "Skills list" : candidate?.profile.jobs.find((j) => j.key === key)?.title ?? key;
+interface Asked {
+  post: string;
+  candidate: CandidateFile | null;
+  /** A saved example: shown with its post, and never sent to the server. */
+  saved: boolean;
+  /** The person asked for the drafts of a job that something rules out. */
+  anyway?: boolean;
+}
+
+/** Sends a post to the agent and shows the answer. */
+async function analyze(asked: Asked) {
+  const { post, candidate, anyway } = asked;
+  const r = await call("/analyze", JSON.stringify({ post, effort: "medium", ...(candidate ? { candidate } : {}), ...(anyway ? { draft_anyway: true } : {}) }), "application/json");
+  showAnswer(await r.json(), asked);
+}
+
+/** Shown instead of the drafts when something rules the job out. */
+function noDraft(asked: Asked) {
+  const status = h("p", { className: "status" });
+  status.setAttribute("role", "status");
+  const b = h("button", { type: "button", className: "quiet", id: "anyway" }, "Write them anyway");
+  b.addEventListener("click", () => void busy(status, [b, $<HTMLButtonElement>("go")], "Writing the CV and the letter. This can take a minute.", async () => {
+    await analyze({ ...asked, anyway: true });
+    return "";
+  }).then(loadInfo));
+  return h("div", { className: "note bad", id: "no-draft" }, h("b", {}, "The CV and cover letter weren't written, because this job isn't a fit."),
+    h("p", {}, "If a reason above is wrong, correct your country, the kind of job you would take or your technologies under “Your CV”, and check the fit again."),
+    !asked.saved && h("p", {}, "You can still ask for them. They won't hide what is missing: the letter names what rules the job out."),
+    !asked.saved && h("div", { className: "row" }, b, h("span", { id: "anyway-cost" })),
+    !asked.saved && status);
+}
+
+/** Keeps the button in step with the live checks left. */
+function updateAnyway() {
+  const b = document.getElementById("anyway") as HTMLButtonElement | null;
+  if (!b) return;
+  const left = info.analyses.left_today;
+  b.disabled = left === 0;
+  $("anyway-cost").textContent = left === null ? "" : left === 0 ? "Today's live checks are used up. Come back tomorrow." : `Uses one of the ${left} live checks left today.`;
+}
+
+function showAnswer({ analysis: a, issues, ok }: Answer, asked: Asked) {
+  const { candidate, saved, anyway } = asked;
+  const title = (key: string) => key === "skills" ? "Skills list" : (candidate ? candidate.profile.jobs.find((j) => j.key === key)?.title : info.roles[key]) ?? key;
   const req = (cls: string, tag: string, name: string, detail: string, from = "") => h("li", {},
     h("span", { className: `tag ${cls}` }, tag),
     h("div", {}, h("b", {}, name), detail, from && h("div", { className: "hint" }, `From: ${from}`)));
@@ -212,7 +254,7 @@ function showAnswer({ analysis: a, issues, ok }: Answer, candidate: CandidateFil
     b.addEventListener("click", () => busy(status, [b], "Making the PDF.", async () => {
       const t = new Date();
       const date = [t.getFullYear(), t.getMonth() + 1, t.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
-      const r = await call("/pdf", JSON.stringify({ kind, analysis: a, date, ...(candidate ? { candidate } : {}) }), "application/json");
+      const r = await call("/pdf", JSON.stringify({ kind, analysis: a, date, ...(candidate ? { candidate } : {}), ...(anyway ? { draft_anyway: true } : {}) }), "application/json");
       const name = r.headers.get("Content-Disposition")?.match(/filename\*=UTF-8''([^;]+)/)?.[1];
       save(await r.blob(), name ? decodeURIComponent(name) : `${kind}.pdf`);
       return "Downloaded.";
@@ -232,15 +274,15 @@ function showAnswer({ analysis: a, issues, ok }: Answer, candidate: CandidateFil
   const box = $("result");
   const parts: Child[] = [
     h("h2", { id: "result-h" }, [a.role, a.company].filter(Boolean).join(", ")),
-    examplePost !== undefined && h("p", { className: "hint" }, "Saved example with a fictional company and candidate. It wasn't generated just now."),
-    examplePost !== undefined && h("details", {}, h("summary", {}, "Read the job post"), h("div", { className: "paper post" }, examplePost)),
+    saved && h("p", { className: "hint" }, "Saved example with a fictional company and candidate. It wasn't generated just now."),
+    saved && h("details", {}, h("summary", {}, "Read the job post"), h("div", { className: "paper post" }, asked.post)),
     h("div", { className: `verdict ${a.fit}` }, h("strong", {}, FIT[a.fit]), h("p", {}, a.reason)),
     h("p", { className: "hint" }, [a.location, a.salary].filter(Boolean).join(" · ")),
+    d && a.fit === "no" && h("p", {}, "You asked for the CV and cover letter anyway. The letter names what rules the job out."),
     d && h("p", {}, h("a", { href: "#drafts" }, "Go to the CV and cover letter")),
     a.hard_filters_failed.length > 0 && h("h3", {}, "What rules it out"),
     a.hard_filters_failed.length > 0 && list(a.hard_filters_failed),
-    !d && h("div", { className: "note bad", id: "no-draft" }, h("b", {}, "There is no CV or cover letter for this job."),
-      h("p", {}, "The agent only writes them when nothing rules the job out. If a reason above is wrong, correct your country, the kind of job you would take or your technologies under “Your CV”, and check the fit again.")),
+    !d && a.fit === "no" && noDraft(asked),
     h("h3", {}, "Requirements"),
     h("ul", { className: "reqs" },
       ...a.matches.map((m) => req("yes", "Match", m.requirement, m.evidence, title(m.source))),
@@ -264,6 +306,7 @@ function showAnswer({ analysis: a, issues, ok }: Answer, candidate: CandidateFil
   ];
   box.replaceChildren(...parts.filter((x) => x instanceof Node));
   box.hidden = false;
+  updateAnyway();
   box.focus({ preventScroll: true });
   box.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
@@ -292,8 +335,7 @@ function go() {
   }
   if (post.length > info.limits.post_chars) return fail(status, `The post is too long (max ${info.limits.post_chars.toLocaleString("en")} characters).`);
   void busy(status, [$<HTMLButtonElement>("go")], "Checking the post against the CV. This usually takes a minute or two.", async () => {
-    const r = await call("/analyze", JSON.stringify({ post, effort: "medium", ...(candidate ? { candidate } : {}) }), "application/json");
-    showAnswer(await r.json(), candidate);
+    await analyze({ post, candidate, saved: false });
     return "Done. The answer is below.";
   }).then(loadInfo);
 }
@@ -327,7 +369,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>("[data-example]"))
     if (!r?.ok) return fail($("ex-status"), "The example can't be loaded. Try again.");
     const { post, candidate, analysis } = await r.json();
     $("ex-status").textContent = "";
-    showAnswer({ analysis, issues: [], ok: true }, candidate, post);
+    showAnswer({ analysis, issues: [], ok: true }, { post, candidate, saved: true });
   });
 
 restore();
@@ -347,6 +389,7 @@ async function loadInfo() {
   const { per_day, left_today } = info.analyses;
   const used = left_today === 0;
   $<HTMLButtonElement>("go").disabled = used;
+  updateAnyway();
   $("quota").textContent = left_today === null ? ""
     : used ? "Today's live checks are used up. This demo runs on a small budget, so come back tomorrow, or open a saved example below."
     : `This demo runs on a small budget: ${left_today} of ${per_day} live checks left today, for all visitors.`;

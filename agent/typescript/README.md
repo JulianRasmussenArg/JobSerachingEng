@@ -112,11 +112,13 @@ several profiles in memory.
 | `paths.ts` | — | Locates `agent/shared` and the default profile. |
 | `index.ts` | `__init__.py` | Public API. |
 
-Three differences:
+Four differences:
 
 - **The candidate is passed in, not global.** Python loads the candidate once at import.
   Here `analyze()` and `check()` take it as an argument, defaulting to `profile.load()`,
   so tests never depend on `JOBAGENT_PROFILE`.
+- **Drafts on request.** `analyze(post, { draftAnyway: true })` writes the drafts even when a
+  hard filter fails. Only this version has it, for the web page.
 - **PDFs go through Python.** The PDF builder is Python, so `--pdf` writes an offer JSON
   and calls `cv-generator/print_offer.py` (see below). Only the web page prints its own.
 - **The model is cheaper.** This version uses Claude Haiku 5.5 by default, because it runs
@@ -136,7 +138,10 @@ Anyone can use the agent from a browser, with nothing to install:
    technologies they have never used, which is the list the checks enforce.
 2. **Paste a job post** and check the fit. The answer shows the verdict, the evidence for
    each requirement, the gaps, and both drafts. When a hard
-   filter fails there are no drafts, and the page says so and why.
+   filter fails there are no drafts: the page says why, and the person can ask for them
+   anyway. That is a second analysis, so it uses one of the day's live checks. The verdict
+   doesn't change, the letter has to name what rules the job out, and every other check
+   still applies.
 3. **Download the CV and the cover letter** as PDFs, only when every check passed.
 
 Without a CV at hand, a visitor can check a post against the server's own candidate, or
@@ -175,8 +180,8 @@ curl -X POST localhost:8080/profile -H 'Content-Type: application/octet-stream' 
 | `GET /api` | Candidate name, model, limits, analyses left today, and endpoints. |
 | `GET /health` | `{"status": "ok"}`, for the hosting platform's health check. |
 | `POST /profile` | The CV file as the raw body, up to 5 MB. Returns `{"candidate": {...}, "source": "pdf" \| "text" \| "linkedin"}`. The kind of file is detected from its content. |
-| `POST /analyze` | Body `{"post": "...", "effort": "low" \| "medium" \| "high", "candidate": {...}}`, or the post as `text/plain`. Effort defaults to `high` (the page sends `medium`). Without `candidate` it uses the server's own. |
-| `POST /pdf` | Body `{"kind": "cv" \| "letter", "analysis": {...}, "candidate": {...}, "date": "YYYY-MM-DD"}`, with the analysis that `/analyze` returned. Returns the PDF. The checks run again here, so an edited draft that breaks a rule is refused. |
+| `POST /analyze` | Body `{"post": "...", "effort": "low" \| "medium" \| "high", "candidate": {...}, "draft_anyway": false}`, or the post as `text/plain`. `draft_anyway` asks for the drafts even when a hard filter fails. Effort defaults to `high` (the page sends `medium`). Without `candidate` it uses the server's own. |
+| `POST /pdf` | Body `{"kind": "cv" \| "letter", "analysis": {...}, "candidate": {...}, "date": "YYYY-MM-DD", "draft_anyway": false}`, with the analysis that `/analyze` returned. Returns the PDF. The checks run again here, so an edited draft that breaks a rule is refused. |
 
 A PDF for the server's own candidate leaves out their email and phone, because any visitor
 can print it.
@@ -210,7 +215,7 @@ Every call spends money on your key, so the server protects it:
 | `JOBAGENT_MODEL` | `claude-haiku-5-5` | The model that analyzes posts. See [The model](#the-model). |
 | `JOBAGENT_API_TOKEN` | — | When set, every `POST` needs `Authorization: Bearer <token>`, and the page asks for it as an access code. |
 | `RATE_LIMIT_PER_HOUR` | `10` | Requests per client per hour that reach Claude (`0` turns it off). |
-| `DAILY_LIMIT` | `2` | Analyses per day for the whole server, all visitors together (`0` turns it off). |
+| `DAILY_LIMIT` | `10` | Analyses per day for the whole server, all visitors together (`0` turns it off). |
 | `IMPORT_DAILY_LIMIT` | `10` | CVs read by Claude per day for the whole server (`0` turns it off). LinkedIn ZIPs and forms filled in by hand don't count, because they don't use Claude. |
 | `ALLOWED_ORIGINS` | — | Comma-separated sites allowed to call from a browser (CORS), or `*`. |
 | `TRUST_PROXY` | — | `1` to take the client address from `X-Forwarded-For`. Set it behind Render, Cloud Run or any load balancer, or every caller shares one limit. |
@@ -328,7 +333,7 @@ python ../../cv-generator/print_offer.py offer.json out
 ## Tests
 
 ```
-npm test            # node --test, 136 tests, no network or API key needed
+npm test            # node --test, 141 tests, no network or API key needed
 npm run typecheck   # tsc --noEmit, strict mode
 ```
 

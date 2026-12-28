@@ -10,7 +10,7 @@
  *   JOBAGENT_API_TOKEN       when set, callers must send "Authorization: Bearer <token>"
  *   ALLOWED_ORIGINS          comma-separated origins allowed from browsers, or *
  *   RATE_LIMIT_PER_HOUR      per client, Claude calls, default 10 (0 = off)
- *   DAILY_LIMIT              analyses per day for the whole server, default 2 (0 = off)
+ *   DAILY_LIMIT              analyses per day for the whole server, default 10 (0 = off)
  *   IMPORT_DAILY_LIMIT       CVs read by Claude per day for the whole server, default 10 (0 = off)
  *   TRUST_PROXY              1 to read the client address from X-Forwarded-For (set it behind Render, Cloud Run...)
  */
@@ -34,7 +34,7 @@ const server = createApi({
   token: env.JOBAGENT_API_TOKEN || undefined,
   allowedOrigins: (env.ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
   perClientPerHour: int(env.RATE_LIMIT_PER_HOUR, 10),
-  perDay: int(env.DAILY_LIMIT, 2),
+  perDay: int(env.DAILY_LIMIT, 10),
   importsPerDay: int(env.IMPORT_DAILY_LIMIT, 10),
   trustProxy: env.TRUST_PROXY === "1" || env.TRUST_PROXY === "true",
 });

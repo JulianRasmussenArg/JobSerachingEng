@@ -79,6 +79,7 @@ summary { cursor: pointer; font-weight: 600; padding: 6px 0; color: var(--main);
 .tag.yes { color: var(--yes); } .tag.partial { color: var(--part); } .tag.no { color: var(--no); }
 .note { border-radius: 8px; padding: 12px 14px; margin: 18px 0 0; }
 .note.good { background: var(--yes-bg); } .note.bad { background: var(--no-bg); }
+.note .row { margin-top: 10px; }
 .note p { margin: 4px 0 0; }
 .note ul { margin-bottom: 0; }
 .drafts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
