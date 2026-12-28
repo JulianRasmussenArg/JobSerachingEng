@@ -11,6 +11,7 @@ covers how the TypeScript version is built and how to run it.
 - [Requirements and setup](#requirements-and-setup)
 - [Usage](#usage)
 - [How the code maps to the Python version](#how-the-code-maps-to-the-python-version)
+- [Web page](#web-page)
 - [HTTP API](#http-api)
 - [Deploy](#deploy)
 - [The Claude call](#the-claude-call)
@@ -33,7 +34,8 @@ npm install
 ```
 
 Dependencies are kept small: `@anthropic-ai/sdk` (the official SDK), `zod` (the output
-schema and its validation) and `fflate` (reading the LinkedIn export ZIP).
+schema and its validation), `fflate` (reading ZIP and .docx files), and `pdfkit` with
+`dejavu-fonts-ttf` (the PDFs of the web page).
 
 ## Usage
 
@@ -103,34 +105,80 @@ several profiles in memory.
 | `linkedin.ts` | `linkedin.py` | LinkedIn data export (CSV parser included) and profile PDF. |
 | `offer.ts` | `offer.py` | Draft to cv-generator offer. |
 | `cli.ts` | `__main__.py` | Command line. |
-| `server.ts`, `serve.ts` | — | HTTP API around `analyze()`, and its entry point. |
+| `server.ts`, `serve.ts` | — | The web page and the HTTP API around `analyze()`, and their entry point. |
+| `cv.ts` | — | Turns an uploaded CV (PDF, Word, text or LinkedIn ZIP) into a profile. |
+| `pdf.ts` | — | Prints the CV and the letter to PDF without Python or Chrome, for the web page. |
+| `site.ts` | — | Loads the page's files (`../web`) and strips their types. |
 | `paths.ts` | — | Locates `agent/shared` and the default profile. |
 | `index.ts` | `__init__.py` | Public API. |
 
-Two small differences, both forced by the language:
+Three differences:
 
 - **The candidate is passed in, not global.** Python loads the candidate once at import.
   Here `analyze()` and `check()` take it as an argument, defaulting to `profile.load()`,
   so tests never depend on `JOBAGENT_PROFILE`.
 - **PDFs go through Python.** The PDF builder is Python, so `--pdf` writes an offer JSON
-  and calls `cv-generator/print_offer.py` (see below).
+  and calls `cv-generator/print_offer.py` (see below). Only the web page prints its own.
+- **The model is cheaper.** This version uses Claude Haiku 5.5 by default, because it runs
+  as a public demo. The other ports use Claude Opus 5.5. See [The model](#the-model).
+
+## Web page
+
+```
+ANTHROPIC_API_KEY=sk-ant-... npm run serve      # then open http://localhost:8080
+```
+
+Anyone can use the agent from a browser, with nothing to install:
+
+1. **Add a CV.** A PDF, a Word file, plain text, the LinkedIn data export, or by hand. The
+   page turns it into a form, so the person can correct what was read. It asks three things
+   a CV doesn't say: the country they work from, the kind of job they would take, and the
+   technologies they have never used, which is the list the checks enforce.
+2. **Paste a job post** and check the fit. The answer shows the verdict, the evidence for
+   each requirement, the gaps, and both drafts.
+3. **Download the CV and the cover letter** as PDFs, only when every check passed.
+
+Without a CV at hand, a visitor can check a post against the server's own candidate, or
+open one of three **saved examples**. Those cost nothing, so the page still has something
+to show when the day's live checks are used up. They are fictional and were written by
+following `shared/system_prompt.md`, not captured from an API call. The tests hold them to
+the schema and to every check.
+
+**Personal data.** A CV goes from the browser to this server and from there to the Claude
+API. The server keeps nothing: no file is written, and the logs have one line per request
+with no post or CV text, not even inside an error message. The form is kept in the tab's
+`sessionStorage`, so a reload doesn't lose it, and it is gone when the tab closes. "Save
+profile to a file" downloads it in the candidate file format, which the CLI also reads.
+
+**How it's built.** `web/` has the HTML, the CSS and two TypeScript files. There is no
+bundler and no build step: at startup `site.ts` strips the types with Node's
+`stripTypeScriptTypes` and serves the result (Node prints an "experimental" warning for
+it). `form.ts` has the logic without DOM, so Node can test it; `main.ts` has the DOM. All
+text from the model or the post is inserted as text, never as HTML, and the page's
+Content-Security-Policy allows only its own scripts.
 
 ## HTTP API
 
-`src/server.ts` puts `analyze()` behind HTTP, so a web page or another app can use the
-agent without holding a Claude API key. The key stays on the server.
+`src/server.ts` serves the page and puts `analyze()` behind HTTP, so another app can use
+the agent too without holding a Claude API key. The key stays on the server.
 
 ```
-ANTHROPIC_API_KEY=sk-ant-... npm run serve          # or: node src/serve.ts
 curl -X POST localhost:8080/analyze -H 'Content-Type: application/json' \
      -d '{"post": "Engineering Manager, remote from Argentina...", "effort": "medium"}'
+curl -X POST localhost:8080/profile -H 'Content-Type: application/octet-stream' --data-binary @cv.pdf
 ```
 
 | Endpoint | What it does |
 |---|---|
-| `GET /` | Name, candidate, model and endpoints. |
+| `GET /` | The web page. |
+| `GET /api` | Candidate name, model, limits, analyses left today, and endpoints. |
 | `GET /health` | `{"status": "ok"}`, for the hosting platform's health check. |
-| `POST /analyze` | Body `{"post": "...", "effort": "low" \| "medium" \| "high"}` (effort optional, default `high`), or the post as `text/plain`. |
+| `POST /profile` | The CV file as the raw body, up to 5 MB. Returns `{"candidate": {...}, "source": "pdf" \| "text" \| "linkedin"}`. The kind of file is detected from its content. |
+| `POST /analyze` | Body `{"post": "...", "effort": "low" \| "medium" \| "high", "candidate": {...}}`, or the post as `text/plain`. Effort defaults to `high` (the page sends `medium`). Without `candidate` it uses the server's own. |
+| `POST /pdf` | Body `{"kind": "cv" \| "letter", "analysis": {...}, "candidate": {...}, "date": "YYYY-MM-DD"}`, with the analysis that `/analyze` returned. Returns the PDF. The checks run again here, so an edited draft that breaks a rule is refused. |
+
+A PDF for the server's own candidate leaves out their email and phone, because any visitor
+can print it.
 
 A successful `/analyze` returns:
 
@@ -140,14 +188,15 @@ A successful `/analyze` returns:
   "issues": [],
   "ok": true,
   "offer": { "folder": "01 Northwind Freight", "...": "the draft in cv-generator format, only when ok" },
-  "model": "claude-opus-5-5",
+  "model": "claude-haiku-5-5",
   "usage": { "input_tokens": 4100, "output_tokens": 2300 }
 }
 ```
 
 Errors are JSON `{"error": "..."}`: `400` bad input, `401` missing or wrong token, `413`
-body or post too long, `415` wrong content type, `422` Claude declined the post, `429`
-over a limit (with `Retry-After`), `502`/`503` the Claude API failed. API error details
+body, post or candidate too long, `415` wrong content type, `422` Claude declined, the file
+can't be used as a CV, or the draft didn't pass the checks, `429` over a limit (with
+`Retry-After`), `502`/`503` the Claude API failed or its answer was incomplete. API error details
 and post text never reach the response or the logs.
 
 Every call spends money on your key, so the server protects it:
@@ -157,22 +206,46 @@ Every call spends money on your key, so the server protects it:
 | `ANTHROPIC_API_KEY` | — | The Claude API key. Required on a server. |
 | `JOBAGENT_PROFILE_JSON` | — | The candidate file's contents. Easier than a file on most hosts. |
 | `JOBAGENT_PROFILE` | `agent/shared/candidate.json` | Path to the candidate file. Without either variable the API answers for the fictional sample. |
-| `JOBAGENT_API_TOKEN` | — | When set, `/analyze` needs `Authorization: Bearer <token>`. |
-| `RATE_LIMIT_PER_HOUR` | `10` | Requests per client per hour (`0` turns it off). |
-| `DAILY_LIMIT` | `100` | Requests per day for the whole server, a cap on spend (`0` turns it off). |
+| `JOBAGENT_MODEL` | `claude-haiku-5-5` | The model that analyzes posts. See [The model](#the-model). |
+| `JOBAGENT_API_TOKEN` | — | When set, every `POST` needs `Authorization: Bearer <token>`, and the page asks for it as an access code. |
+| `RATE_LIMIT_PER_HOUR` | `10` | Requests per client per hour that reach Claude (`0` turns it off). |
+| `DAILY_LIMIT` | `2` | Analyses per day for the whole server, all visitors together (`0` turns it off). |
+| `IMPORT_DAILY_LIMIT` | `10` | CVs read by Claude per day for the whole server (`0` turns it off). LinkedIn ZIPs and forms filled in by hand don't count, because they don't use Claude. |
 | `ALLOWED_ORIGINS` | — | Comma-separated sites allowed to call from a browser (CORS), or `*`. |
 | `TRUST_PROXY` | — | `1` to take the client address from `X-Forwarded-For`. Set it behind Render, Cloud Run or any load balancer, or every caller shares one limit. |
 | `PORT` | `8080` | Port to listen on. |
 
-Effort `xhigh` is not offered over HTTP, to keep the cost per request predictable. The
-limits live in memory, so they reset when the server restarts and count per instance; that
-is enough for a portfolio demo on one small instance. Also set a monthly spend limit on the
-key in the Claude Console.
+Effort `xhigh` is not offered over HTTP, to keep the cost per request predictable. A PDF is
+measured with the free token-counting endpoint before it is read, and refused above 40,000
+tokens. A call that ends in an API error status isn't billed, so it doesn't use up a limit.
+Requests that never reach Claude (PDFs, uploads) have their own limit of 120 per client per
+hour.
+
+**The limits are not a hard cap on spend.** They live in memory, so they start again when
+the server restarts, and Render's free plan stops the server after 15 minutes without
+traffic. The hard cap is the monthly spend limit of the API key's workspace: set it in the
+[Claude Console](https://platform.claude.com) before publishing the URL.
+
+### The model
+
+`JOBAGENT_MODEL` picks the model that analyzes posts, in the server and in the CLI. On
+Render, edit its value in `render.yaml` and push, or change it in the service's Environment
+tab. Prices are per million tokens, as of December 2026:
+
+| `JOBAGENT_MODEL` | Input / output | When |
+|---|---|---|
+| `claude-haiku-5-5` (default) | $0.10 / $0.50 | A public demo on a small budget. |
+| `claude-sonnet-5-6` | $2 / $10 | Better judgment on long or ambiguous posts, at 20 times the price. |
+| `claude-opus-5-5` | $4 / $20 | What the Python, Java and C# ports use. |
+
+Nothing else needs to change: `fallbackParams()` sends the server-side fallback only to the
+models that accept it. CVs are always read by Haiku, because copying facts into fields
+doesn't need more. The checks in code are the same whichever model writes the draft.
 
 ## Deploy
 
-The API ships as a Docker image (`Dockerfile`, built from `agent/` because it reads
-`agent/shared`):
+The page and the API ship as one Docker image (`Dockerfile`, built from `agent/` because it
+reads `agent/shared`):
 
 ```
 cd agent
@@ -191,8 +264,9 @@ The image has only the production dependencies and runs the `.ts` sources direct
 3. Fill in the secrets it asks for: `ANTHROPIC_API_KEY` (required), and optionally
    `JOBAGENT_PROFILE_JSON` (paste your real candidate file), `JOBAGENT_API_TOKEN` and
    `ALLOWED_ORIGINS`.
-4. Deploy. The service gets a URL like `https://jobagent-api.onrender.com`; check
-   `/health`. Every push to `main` that touches `agent/typescript` or `agent/shared`
+4. Set a monthly spend limit for the key in the Claude Console.
+5. Deploy. The service gets a URL like `https://jobagent-api.onrender.com`; check
+   `/health`, then open the URL itself to use the page. Every push to `main` that touches `agent/typescript` or `agent/shared`
    redeploys it.
 
 The free plan sleeps after 15 minutes without traffic, so the first request after a pause
@@ -207,13 +281,12 @@ Secret Manager, and `TRUST_PROXY=1`.
 
 ```ts
 client.beta.messages.parse({
-  model: "claude-opus-5-5",
+  model: "claude-haiku-5-5",           // or JOBAGENT_MODEL
   max_tokens: 16000,
   system: systemPrompt(candidate),
   messages: [{ role: "user", content: userMessage(post) }],
   output_config: { effort: "high", format: betaZodOutputFormat(FitAnalysis) },
-  betas: ["server-side-fallback-2026-07-01"],
-  fallbacks: "default",
+  // on models that support it: betas: ["server-side-fallback-2026-07-01"], fallbacks: "default"
 });
 ```
 
@@ -221,18 +294,21 @@ client.beta.messages.parse({
   SDK parses the answer into `parsed_output`. The agent validates it again with
   `FitAnalysis.parse()` before the checks run.
 - `fallbacks: "default"`: if a safety classifier declines, the API retries on a fallback
-  model in the same call. A refusal that still happens throws `Refused`.
-- `stop_reason: "max_tokens"` or an unparsable answer throws instead of returning half a
-  result.
+  model in the same call. Haiku doesn't have it, so there a refusal goes straight to
+  `Refused`.
+- Any `stop_reason` other than `end_turn`, or an unparsable answer, throws `Incomplete`
+  instead of returning half a result.
 
 The PDF profile import uses `client.messages.parse` with the PDF as a base64 `document`
 block, `effort: "low"` and `zodOutputFormat`. Job keys are regenerated in code after
-extraction.
+extraction. The web page's CV upload shares that call.
 
 ## PDFs
 
-`cv-generator` (Python, headless Chrome) prints the PDFs for every port, so the CVs look
-the same whichever language drafted them.
+There are two printers with the same content, order and look. The web page uses `pdf.ts`
+(PDFKit), so its image needs neither Python nor a browser. It covers Latin, Greek and
+Cyrillic; Chinese, Japanese and Korean aren't in its font. The CLI uses `cv-generator`
+(Python, headless Chrome), like every other port.
 
 ```
 node src/cli.ts analyze POST.txt --pdf out
@@ -251,7 +327,7 @@ python ../../cv-generator/print_offer.py offer.json out
 ## Tests
 
 ```
-npm test            # node --test, 87 tests, no network or API key needed
+npm test            # node --test, 135 tests, no network or API key needed
 npm run typecheck   # tsc --noEmit, strict mode
 ```
 
@@ -267,7 +343,11 @@ the same cases.
 | `offer.test.ts` | Mapping to the cv-generator format. |
 | `profile.test.ts` | Validation, every edit, warnings and import merging. **Saving writes exactly the same bytes as Python**, so both CLIs can edit the same file. |
 | `linkedin.test.ts` | The export from a folder and from a ZIP, the CSV parser (quotes and line breaks), descriptions split into bullets, and the PDF path with a fake client. |
-| `server.test.ts` | The HTTP API with a fake `analyze()`: the response shape, plain-text posts, bad input, size limits, the token, per-client and daily limits (and that bad requests don't use them up), forwarded addresses, CORS, refusals and API errors without leaking details, and logs without post text. |
+| `server.test.ts` | The HTTP API with a fake `analyze()`: the response shape, plain-text posts, bad input, size limits, the token, per-client and daily limits (and that bad requests don't use them up), forwarded addresses, CORS, refusals and API errors without leaking details, and logs without post or CV text. Also the visitor's candidate, uploads, PDFs, the separate limits and what is left today. |
+| `cv.test.ts` | Detecting the kind of file by content, Word text, ZIP bombs, PDFs that are too long or damaged, and what counts as a spent call. |
+| `pdf.test.ts` | Reads the text back from the PDFs: every section, missing contact details, accents, long CVs, links, and letters in English and Spanish. |
+| `form.test.ts` | The page's form: a profile survives the round trip, loose typing, and what is still missing. |
+| `site.test.ts` | Every file the page asks for is served, nothing inline, and the saved examples pass the schema and the checks. |
 | `cli.test.ts` | The text report matches Python's line for line, JSON, `--offer`, no PDFs when checks fail, usage errors, and the profile commands end to end. |
 
 ## Keeping the ports in sync

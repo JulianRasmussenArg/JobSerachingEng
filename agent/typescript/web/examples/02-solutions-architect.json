@@ -1,0 +1,53 @@
+{
+  "company": "Brightpath Consulting",
+  "role": "Solutions Architect, Intelligent Automation",
+  "location": "100% remote, Americas (contract, 40 h/week)",
+  "salary": "",
+  "fit": "partial",
+  "reason": "Integrations, AWS and client delivery match. RPA and AI agents in production are missing; the post lists both as nice to have, but they are close to the core of the role.",
+  "hard_filters_failed": [],
+  "matches": [
+    { "requirement": "10+ years in software, including integrations", "evidence": "In software since 2015, including REST APIs and integrations.", "source": "dev" },
+    { "requirement": "Cloud architecture on Azure or AWS", "evidence": "AWS (Lambda, RDS, API Gateway). The post accepts either cloud.", "source": "skills" },
+    { "requirement": "Review designs and set guardrails", "evidence": "Owns the technical strategy of client solutions and sets engineering standards.", "source": "current" },
+    { "requirement": "Agree KPIs with business owners", "evidence": "Defined roadmaps, KPIs and delivery metrics.", "source": "em" },
+    { "requirement": "Strong stakeholder communication", "evidence": "Managed teams working for international clients.", "source": "em" }
+  ],
+  "gaps": [
+    { "requirement": "RPA (UiPath or Power Automate)", "mandatory": false, "note": "Never used." },
+    { "requirement": "AI agents or LLM features in production", "mandatory": false, "note": "Has brought AI coding tools into teams, which is not the same as running AI features in production." }
+  ],
+  "draft": {
+    "headline": "Solution Lead · Integrations, AWS and Client Delivery",
+    "summary": ["Solution lead who owns the technical strategy and delivery of client solutions with a cross-functional team.", "Background in REST APIs, integrations and cloud migration."],
+    "competencies": [
+      { "name": "Technical strategy", "detail": "ownership of client solutions from planning through release" },
+      { "name": "Integrations", "detail": "REST APIs and integrations in Node.js and Java" },
+      { "name": "Standards", "detail": "code review, CI/CD and automated testing" },
+      { "name": "Business alignment", "detail": "roadmaps, KPIs and delivery metrics" }
+    ],
+    "bullets": [
+      { "role": "current", "bullets": ["Lead a team of 10 from planning through release of client solutions.", "Set standards for code review, CI/CD and automated testing."] },
+      { "role": "em", "bullets": ["Defined roadmaps, KPIs and delivery metrics.", "Owned hiring, 1:1s, feedback and career growth."] },
+      { "role": "dev", "bullets": ["Built REST APIs and integrations in Node.js and Java.", "Migrated a monolith to services on a public cloud."] }
+    ],
+    "skills": [
+      { "name": "Cloud", "detail": "AWS (Lambda, RDS, API Gateway)" },
+      { "name": "Backend", "detail": "Node.js, Spring Boot, REST, GraphQL" },
+      { "name": "Data", "detail": "Postgres, MySQL" },
+      { "name": "AI", "detail": "AI-assisted development and adoption of AI coding tools in teams" }
+    ],
+    "letter": {
+      "language": "en",
+      "company": "Brightpath Consulting",
+      "role": "Solutions Architect, Intelligent Automation",
+      "paragraphs": [
+        "I'm applying for the Solutions Architect role. Being the person who reviews the design and answers for it before production is close to what I do now.",
+        "At Acme Consulting I own the technical strategy and delivery of client solutions, lead a team of 10 and set the standards for code review, CI/CD and automated testing. Earlier, at Globex Software, I managed teams for international clients and defined their KPIs and delivery metrics. My own engineering background is in REST APIs, integrations and moving a monolith to the cloud.",
+        "You should know what is missing: I haven't worked with RPA tools, and I haven't run AI agents or LLM features in production. I have brought AI coding tools into engineering teams, and I know that is a different thing.",
+        "If a strong integrations and delivery background is useful to you while I close those gaps, I'd be glad to talk."
+      ],
+      "gaps_paragraph": 2
+    }
+  }
+}

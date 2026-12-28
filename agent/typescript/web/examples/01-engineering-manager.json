@@ -1,0 +1,55 @@
+{
+  "company": "Northwind Freight",
+  "role": "Engineering Manager, Platform",
+  "location": "Remote, Latin America (contractor)",
+  "salary": "",
+  "fit": "partial",
+  "reason": "Management, delivery and the backend stack match. React is limited to maintenance and Terraform is missing, but the post lists both as nice to have.",
+  "hard_filters_failed": [],
+  "matches": [
+    { "requirement": "3+ years managing software engineers", "evidence": "Engineering Manager from 2021 to 2024, managing several remote teams for international clients.", "source": "em" },
+    { "requirement": "Hire, coach and grow engineers; run 1:1s", "evidence": "Hiring, 1:1s, feedback and career growth.", "source": "em" },
+    { "requirement": "Own delivery and delivery metrics", "evidence": "Defined roadmaps, KPIs and delivery metrics.", "source": "em" },
+    { "requirement": "Code review, CI/CD, automated testing", "evidence": "Set standards for all three in the current role.", "source": "current" },
+    { "requirement": "Backend experience with Node.js / TypeScript", "evidence": "Built REST APIs and integrations in Node.js. TypeScript is in the skills list.", "source": "dev" },
+    { "requirement": "AWS (Lambda, API Gateway, RDS Postgres)", "evidence": "AWS Lambda, RDS and API Gateway, plus Postgres.", "source": "skills" },
+    { "requirement": "Bringing AI coding tools into a team", "evidence": "Adoption of AI coding tools in teams.", "source": "skills" }
+  ],
+  "gaps": [
+    { "requirement": "React", "mandatory": false, "note": "Only minor features and maintenance." },
+    { "requirement": "Terraform", "mandatory": false, "note": "Never used." }
+  ],
+  "draft": {
+    "headline": "Engineering Manager · Remote Teams, APIs and Integrations",
+    "summary": ["Engineering manager who has led several remote teams for international clients, with a backend background in Node.js, Java and AWS.", "Currently leads a team of 10 from planning through release."],
+    "competencies": [
+      { "name": "People", "detail": "hiring, 1:1s, feedback and career growth" },
+      { "name": "Delivery", "detail": "roadmaps, KPIs, delivery metrics, planning through release" },
+      { "name": "Engineering standards", "detail": "code review, CI/CD and automated testing" },
+      { "name": "Backend", "detail": "REST APIs and integrations" }
+    ],
+    "bullets": [
+      { "role": "current", "bullets": ["Lead a team of 10 from planning through release.", "Set the standards for code review, CI/CD and automated testing."] },
+      { "role": "em", "bullets": ["Owned hiring, 1:1s, feedback and career growth.", "Defined roadmaps, KPIs and delivery metrics."] },
+      { "role": "dev", "bullets": ["Built REST APIs and integrations in Node.js and Java.", "Migrated a monolith to services on a public cloud."] }
+    ],
+    "skills": [
+      { "name": "Backend", "detail": "Node.js, TypeScript, Java, REST, GraphQL" },
+      { "name": "Cloud and data", "detail": "AWS (Lambda, RDS, API Gateway), Postgres" },
+      { "name": "DevOps", "detail": "Docker, GitHub Actions, CI/CD" },
+      { "name": "Frontend", "detail": "React: minor features and maintenance only" }
+    ],
+    "letter": {
+      "language": "en",
+      "company": "Northwind Freight",
+      "role": "Engineering Manager, Platform",
+      "paragraphs": [
+        "I'm applying for the Engineering Manager, Platform role. Managing the teams behind public APIs and integrations joins the two halves of my work so far: leading engineers, and building the kind of systems they would own.",
+        "At Globex Software I managed several remote teams for international clients. I handled hiring, 1:1s, feedback and career growth, and I defined the roadmaps, KPIs and delivery metrics. In my current role I lead a team of 10 from planning through release and set the standards for code review, CI/CD and automated testing. Before that I built REST APIs and integrations in Node.js and Java.",
+        "Two gaps, both on your nice-to-have list: my React work is limited to minor features and maintenance, and I haven't used Terraform.",
+        "I'd be glad to talk about how your two squads work today and where you want them to be."
+      ],
+      "gaps_paragraph": 2
+    }
+  }
+}

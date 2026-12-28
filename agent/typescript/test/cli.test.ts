@@ -11,7 +11,7 @@ import { EXAMPLES, GOOD, LINKEDIN_EXPORT, good, parse } from "./helpers.ts";
 const POST = join(EXAMPLES, "01-engineering-manager.txt");
 
 function result(a: unknown, issues: string[] = []): AnalysisResult {
-  return { analysis: parse(a), issues, ok: !issues.length, model: "claude-opus-5-5", inputTokens: 4100, outputTokens: 2300 };
+  return { analysis: parse(a), issues, ok: !issues.length, model: "claude-haiku-5-5", inputTokens: 4100, outputTokens: 2300 };
 }
 
 async function run(args: string[], r?: AnalysisResult) {
@@ -34,7 +34,7 @@ describe("analyze", () => {
       "  GAP    React: Only minor features and maintenance.",
       "  GAP    Terraform: Not in my experience.",
       "Checks: all rules held",
-      "Tokens: 4100 in, 2300 out (claude-opus-5-5)"].join("\n"));
+      "Tokens: 4100 in, 2300 out (claude-haiku-5-5)"].join("\n"));
   });
   test("JSON report", async () => {
     const { code, out } = await run(["analyze", POST, "--json"], result(GOOD, ["x"]));

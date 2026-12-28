@@ -70,7 +70,7 @@ The request uses:
 
 | Setting | Value | Why |
 |---|---|---|
-| Model | `claude-opus-5-5` | Best reasoning per cost for reading long posts and judging fit. |
+| Model | `claude-opus-5-5` | Best reasoning per cost for reading long posts and judging fit. The TypeScript version defaults to `claude-haiku-5-5` because it runs as a public demo ([why and how to change it](typescript/README.md#the-model)). |
 | Effort | `high` (CLI flag `--effort`) | Fit judgment and honest drafting are worth the extra thinking. `medium` is a cheaper option for batch runs. |
 | Output | `output_format=FitAnalysis` | Structured outputs: the answer always parses. |
 | Fallbacks | `fallbacks="default"` (beta `server-side-fallback-2026-07-01`) | If a safety classifier declines, the API retries on a fallback model in the same call. A refusal that still happens raises `Refused`. |
@@ -467,9 +467,10 @@ SDK takes the schema as JSON, so that port sends the shared file itself, made st
 - Fetching posts from job boards is not here. In my search that was a scheduled task with
   browser access (see [`docs/daily-search-task.md`](../docs/daily-search-task.md)). This
   agent starts from the post text.
-- The TypeScript version also runs as an HTTP API (`POST /analyze`, `npm run serve`),
-  with a Dockerfile and a Render Blueprint (`render.yaml`) to deploy it. See
-  [`typescript/README.md`](typescript/README.md#http-api).
+- The TypeScript version also runs as a web page and an HTTP API (`npm run serve`), where
+  anyone can add their own CV, check a post and download the PDFs. It has a Dockerfile and a
+  Render Blueprint (`render.yaml`) to deploy it. See
+  [`typescript/README.md`](typescript/README.md#web-page).
 - The applications tracker is in Python only. Porting it means reading and writing
   `shared/tracker.schema.json` and reusing the cases in `tests/test_tracker.py`.
 - The tracker doesn't read email. Updating it from the companies' answers in Gmail, with

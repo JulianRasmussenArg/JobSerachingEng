@@ -2,15 +2,18 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { after, describe, test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
-import { Refused, type AnalysisResult } from "../src/agent.ts";
+import { Incomplete, Refused, type AnalysisResult } from "../src/agent.ts";
+import type { CvFile } from "../src/cv.ts";
+import { CvError } from "../src/cv.ts";
+import { newCandidate, type CandidateFile } from "../src/profile.ts";
 import { createApi, type ApiOptions } from "../src/server.ts";
-import { GOOD, parse, sample } from "./helpers.ts";
+import { GOOD, parse, pdfText, sample } from "./helpers.ts";
 
 const candidate = sample();
 const POST = "Engineering Manager, remote from anywhere. Node.js, AWS.";
 
 function result(issues: string[] = []): AnalysisResult {
-  return { analysis: parse(GOOD), issues, ok: !issues.length, model: "claude-opus-5-5", inputTokens: 4100, outputTokens: 2300 };
+  return { analysis: parse(GOOD), issues, ok: !issues.length, model: "claude-haiku-5-5", inputTokens: 4100, outputTokens: 2300 };
 }
 
 const servers: { close: () => void }[] = [];
@@ -19,20 +22,28 @@ after(() => servers.forEach((s) => s.close()));
 /** Starts an API on a free port with a fake analyze(); returns its URL and what it saw. */
 async function start(opts: Partial<ApiOptions> = {}) {
   const calls: { post: string; effort: string }[] = [];
+  const candidates: CandidateFile[] = [];
+  const cvs: CvFile[] = [];
   const logs: string[] = [];
   const server = createApi({
     candidate,
     analyze: async (post, o) => {
       calls.push({ post, effort: o.effort });
+      candidates.push(o.candidate);
       return result();
     },
+    readCv: async (file) => {
+      cvs.push(file);
+      return { profile: structuredClone(candidate.profile), skills: { Backend: "Node.js" } };
+    },
+    perDay: 100,
     log: (l) => logs.push(l),
     ...opts,
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   servers.push(server);
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { url, calls, logs };
+  return { url, calls, candidates, cvs, logs };
 }
 
 const json = (body: unknown, headers: Record<string, string> = {}) => ({
@@ -43,9 +54,10 @@ describe("info", () => {
   test("health and description", async () => {
     const { url } = await start();
     assert.deepEqual(await (await fetch(`${url}/health`)).json(), { status: "ok" });
-    const info = await (await fetch(url)).json();
+    const info = await (await fetch(`${url}/api`)).json();
     assert.equal(info.candidate, "Alex Sample");
     assert.ok(info.endpoints["POST /analyze"]);
+    assert.equal(info.token_required, false);
   });
   test("unknown path and wrong method", async () => {
     const { url } = await start();
@@ -178,5 +190,173 @@ describe("errors", () => {
     const r = await fetch(`${url}/analyze`, json({ post: POST }));
     assert.equal(r.status, 500);
     assert.deepEqual(await r.json(), { error: "internal error" });
+  });
+});
+
+const upload = (body: string | Uint8Array, headers: Record<string, string> = {}) => ({
+  method: "POST", headers: { "Content-Type": "application/octet-stream", ...headers }, body: body as BodyInit,
+});
+/** A visitor's candidate: valid, and different from the server's own. */
+function visitor(change: (c: CandidateFile) => void = () => {}): CandidateFile {
+  const c = structuredClone(candidate);
+  c.profile.name = "Vera Visitor";
+  change(c);
+  return c;
+}
+
+describe("the page", () => {
+  test("is served at / with its script, locked to this origin", async () => {
+    const { url } = await start();
+    const r = await fetch(url);
+    assert.match(r.headers.get("content-type")!, /text\/html/);
+    assert.match(r.headers.get("content-security-policy")!, /default-src 'none'; script-src 'self'/);
+    assert.match(await r.text(), /<h1>/);
+    const js = await fetch(`${url}/web/main.ts`);
+    assert.match(js.headers.get("content-type")!, /text\/javascript/);
+    assert.equal((await fetch(url, { method: "HEAD" })).status, 200);
+  });
+  test("no other file is reachable", async () => {
+    const { url } = await start();
+    for (const p of ["/web/../package.json", "/web/%2e%2e/package.json", "/package.json", "/src/server.ts", "/web/"])
+      assert.equal((await fetch(url + p)).status, 404, p);
+  });
+});
+
+describe("POST /analyze with a visitor's candidate", () => {
+  test("uses it instead of the server's", async () => {
+    const { url, candidates } = await start();
+    assert.equal((await fetch(`${url}/analyze`, json({ post: POST, candidate: visitor() }))).status, 200);
+    assert.equal((await fetch(`${url}/analyze`, json({ post: POST }))).status, 200);
+    assert.deepEqual(candidates.map((c) => c.profile.name), ["Vera Visitor", "Alex Sample"]);
+  });
+  test("rejects one that is invalid, incomplete or too long, without using the limit", async () => {
+    const { url, calls } = await start({ perDay: 1 });
+    const send = async (c: unknown) => { const r = await fetch(`${url}/analyze`, json({ post: POST, candidate: c })); return [r.status, (await r.json()).error]; };
+    assert.match((await send({ profile: {} }))[1], /'candidate' is not valid: profile.name/);
+    assert.equal((await send("me"))[0], 400);
+    assert.match((await send(newCandidate("X")))[1], /at least one job/);
+    assert.match((await send(visitor((c) => { c.criteria.hire_from = " "; })))[1], /hire_from/);
+    assert.match((await send(visitor((c) => { c.not_in_profile = Array.from({ length: 201 }, (_, i) => `t${i}`); })))[1], /max 200/);
+    assert.equal((await send(visitor((c) => { c.profile.jobs[0].bullets = ["x".repeat(41_000)]; })))[0], 413);
+    assert.equal((await send(visitor((c) => { c.criteria.work_model = "x".repeat(41_000); })))[0], 413);
+    assert.equal(calls.length, 0);
+    assert.equal((await send(visitor()))[0], 200);
+  });
+});
+
+describe("POST /profile", () => {
+  test("returns a candidate ready to edit", async () => {
+    const { url, cvs } = await start();
+    const r = await fetch(`${url}/profile`, upload("My CV as text"));
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.source, "text");
+    assert.equal(body.candidate.profile.name, "Alex Sample");
+    assert.deepEqual(body.candidate.skills, { Backend: "Node.js" });
+    assert.deepEqual(cvs, [{ kind: "text", text: "My CV as text" }]);
+  });
+  test("bad uploads", async () => {
+    const { url, cvs } = await start({ maxUploadBytes: 100 });
+    assert.equal((await fetch(`${url}/profile`, upload(""))).status, 422);
+    assert.equal((await fetch(`${url}/profile`, upload(new Uint8Array([0xff, 0xd8, 0xff])))).status, 422);
+    assert.equal((await fetch(`${url}/profile`, upload("x".repeat(101)))).status, 413);
+    assert.equal((await fetch(`${url}/profile`, { method: "POST", body: "cv", headers: { "Content-Type": "text/plain" } })).status, 415);
+    assert.equal(cvs.length, 0);
+  });
+  test("has its own daily limit, so reading a CV never uses up an analysis", async () => {
+    const { url } = await start({ perDay: 1, importsPerDay: 1 });
+    assert.equal((await fetch(`${url}/profile`, upload("cv"))).status, 200);
+    const r = await fetch(`${url}/profile`, upload("cv"));
+    assert.equal(r.status, 429);
+    assert.match((await r.json()).error, /by hand/);
+    assert.equal((await fetch(`${url}/analyze`, json({ post: POST }))).status, 200);
+  });
+  test("a file rejected before the paid call is given back; one rejected after it is not", async () => {
+    let spent = false;
+    const { url } = await start({ importsPerDay: 1, readCv: async () => { throw new CvError("too long", spent); } });
+    assert.equal((await fetch(`${url}/profile`, upload("cv"))).status, 422);
+    spent = true;
+    assert.equal((await fetch(`${url}/profile`, upload("cv"))).status, 422);
+    assert.equal((await fetch(`${url}/profile`, upload("cv"))).status, 429);
+  });
+  test("needs the token, and never logs the CV", async () => {
+    const { url, logs } = await start({ token: "s3cret", readCv: async () => { throw new Error("bad JSON near SECRET-CV"); } });
+    assert.equal((await fetch(`${url}/profile`, upload("SECRET-CV"))).status, 401);
+    assert.equal((await fetch(`${url}/profile?q=SECRET-CV`, upload("SECRET-CV", { Authorization: "Bearer s3cret" }))).status, 500);
+    assert.ok(logs.length >= 3);
+    assert.ok(!logs.join("\n").includes("SECRET-CV"));
+  });
+});
+
+describe("POST /pdf", () => {
+  test("prints the CV and the letter", async () => {
+    const { url } = await start();
+    for (const [kind, name] of [["cv", "CV"], ["letter", "Cover letter"]]) {
+      const r = await fetch(`${url}/pdf`, json({ kind, analysis: GOOD, candidate: visitor(), date: "2026-12-28" }));
+      assert.equal(r.status, 200);
+      assert.equal(r.headers.get("content-type"), "application/pdf");
+      assert.ok(decodeURIComponent(r.headers.get("content-disposition")!).includes(`Vera Visitor - ${name} (Engineering Manager, Platform, Northwind Freight).pdf`));
+      assert.equal(Buffer.from(await r.arrayBuffer()).subarray(0, 5).toString(), "%PDF-");
+    }
+  });
+  test("the server's own candidate is printed without email or phone", async () => {
+    const { url } = await start();
+    const text = async (body: object) => pdfText(Buffer.from(await (await fetch(`${url}/pdf`, json({ kind: "cv", analysis: GOOD, ...body }))).arrayBuffer()));
+    const own = await text({});
+    assert.ok(own.includes("Alex Sample") && !own.includes("example.com") && !own.includes("555"));
+    assert.ok((await text({ candidate: visitor() })).includes("alex.sample@example.com"));
+  });
+  test("runs the checks again: an edited draft is refused", async () => {
+    const { url } = await start();
+    const bad = structuredClone(GOOD);
+    bad.draft.bullets[0].bullets.push("Cut costs by 87%.");
+    assert.equal((await fetch(`${url}/pdf`, json({ kind: "cv", analysis: bad }))).status, 422);
+    assert.equal((await fetch(`${url}/pdf`, json({ kind: "cv", analysis: { ...GOOD, draft: null } }))).status, 422);
+  });
+  test("bad input", async () => {
+    const { url } = await start();
+    const status = async (b: unknown) => (await fetch(`${url}/pdf`, json(b))).status;
+    assert.equal(await status({ kind: "zip", analysis: GOOD }), 400);
+    assert.equal(await status({ kind: "cv", analysis: {} }), 400);
+    assert.equal(await status({ kind: "cv", analysis: GOOD, date: "28/12/2026" }), 400);
+    assert.equal(await status({ kind: "cv", analysis: GOOD, date: 5 }), 400);
+  });
+  test("odd names can't break the header", async () => {
+    const { url } = await start();
+    const odd = { ...GOOD, company: "A\r\nX: 1\"/\ud800 Ñandú" };
+    const r = await fetch(`${url}/pdf`, json({ kind: "cv", analysis: odd }));
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("x"), null);
+  });
+  test("has its own limit and doesn't use up analyses", async () => {
+    const { url } = await start({ perDay: 1, freePerClientPerHour: 1 });
+    assert.equal((await fetch(`${url}/pdf`, json({ kind: "cv", analysis: GOOD }))).status, 200);
+    assert.equal((await fetch(`${url}/pdf`, json({ kind: "cv", analysis: GOOD }))).status, 429);
+    assert.equal((await fetch(`${url}/analyze`, json({ post: POST }))).status, 200);
+  });
+});
+
+describe("what is left today", () => {
+  const left = async (url: string) => (await (await fetch(`${url}/api`)).json()).analyses;
+  test("two a day by default, counting down and back up the next day", async () => {
+    let t = 0;
+    const { url } = await start({ perDay: undefined, now: () => t });
+    assert.deepEqual(await left(url), { per_day: 2, left_today: 2 });
+    await fetch(`${url}/analyze`, json({ post: POST }));
+    assert.equal((await left(url)).left_today, 1);
+    await fetch(`${url}/analyze`, json({ post: POST }));
+    assert.equal((await left(url)).left_today, 0);
+    assert.equal((await fetch(`${url}/analyze`, json({ post: POST }))).status, 429);
+    t = 24 * 3_600_000;
+    assert.equal((await left(url)).left_today, 2);
+  });
+  test("an API error status gives the analysis back; an incomplete answer doesn't", async () => {
+    let error: Error = Anthropic.APIError.generate(529, undefined, "overloaded", new Headers());
+    const { url } = await start({ perDay: 2, analyze: async () => { throw error; } });
+    assert.equal((await fetch(`${url}/analyze`, json({ post: POST }))).status, 503);
+    assert.equal((await left(url)).left_today, 2);
+    error = new Incomplete("cut off");
+    assert.equal((await fetch(`${url}/analyze`, json({ post: POST }))).status, 502);
+    assert.equal((await left(url)).left_today, 1);
   });
 });

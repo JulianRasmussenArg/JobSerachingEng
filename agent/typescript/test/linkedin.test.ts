@@ -38,6 +38,7 @@ describe("data export", () => {
       const z = join(dir, "Basic_LinkedInDataExport.zip");
       writeFileSync(z, zipSync(files));
       check(L.fromExport(z));
+      check(L.fromExportZip(readFileSync(z)));
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
   test("missing files give an empty profile", () => {
@@ -78,7 +79,7 @@ describe("profile PDF", () => {
     const client = { messages: { parse: async (p: any) => { calls.push(p); return { stop_reason: "end_turn", parsed_output: out }; } } };
     const { profile, skills }: { profile: Profile; skills: Record<string, string> } = await L.fromPdf(path, client);
     assert.equal(calls[0].messages[0].content[0].source.media_type, "application/pdf");
-    assert.equal(calls[0].model, "claude-opus-5-5");
+    assert.equal(calls[0].model, "claude-haiku-5-5");
     assert.deepEqual(profile.jobs.map((j) => j.key), ["bad-key", "bad-key-2"]);
     assert.equal(profile.jobs[0].intro, null);
     assert.deepEqual(profile.languages, [["English", "Native"]]);
@@ -86,6 +87,6 @@ describe("profile PDF", () => {
   }));
   test("a failure throws", () => withPdf(async (path) => {
     const client = { messages: { parse: async () => ({ stop_reason: "refusal", parsed_output: null }) } };
-    await assert.rejects(L.fromPdf(path, client), /could not read the profile PDF/);
+    await assert.rejects(L.fromPdf(path, client), /could not read the profile/);
   }));
 });
