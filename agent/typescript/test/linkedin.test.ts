@@ -63,7 +63,7 @@ describe("parsing", () => {
 
 describe("profile PDF", () => {
   const out = {
-    name: "Alex Sample", location: "Springfield", email: "", linkedin: "https://www.linkedin.com/in/example",
+    name: "Alex Sample", location: "Springfield", email: "", phone: "+1 555 0100", linkedin: "https://www.linkedin.com/in/example",
     jobs: [{ key: "Bad Key!", title: "Solution Lead — Acme", dates: "2024 – Present", intro: "", bullets: ["A."] },
       { key: "bad-key", title: "EM — Globex", dates: "2021 – 2023", intro: "Managed teams.", bullets: [] }],
     education: ["B.Sc."], certifications: [], languages: [{ name: "English", level: "Native" }], skills: "Node.js, TypeScript",
@@ -82,8 +82,16 @@ describe("profile PDF", () => {
     assert.equal(calls[0].model, "claude-haiku-5-5");
     assert.deepEqual(profile.jobs.map((j) => j.key), ["bad-key", "bad-key-2"]);
     assert.equal(profile.jobs[0].intro, null);
+    assert.equal(profile.phone, "+1 555 0100");
     assert.deepEqual(profile.languages, [["English", "Native"]]);
     assert.deepEqual(skills, { "From LinkedIn": "Node.js, TypeScript" });
+  }));
+  test("only a real address is kept as the LinkedIn link", () => withPdf(async (path) => {
+    const linkedin = async (shown: string) => (await L.fromPdf(path, { messages: { parse: async () =>
+      ({ stop_reason: "end_turn", parsed_output: { ...out, linkedin: shown } }) } })).profile.linkedin;
+    assert.equal(await linkedin("LinkedIn"), "");
+    assert.equal(await linkedin("linkedin.com/in/example"), "https://linkedin.com/in/example");
+    assert.equal(await linkedin("https://www.linkedin.com/in/example"), "https://www.linkedin.com/in/example");
   }));
   test("a failure throws", () => withPdf(async (path) => {
     const client = { messages: { parse: async () => ({ stop_reason: "refusal", parsed_output: null }) } };

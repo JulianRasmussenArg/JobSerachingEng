@@ -13,7 +13,7 @@ const linkedinZip = () => zipSync(Object.fromEntries(readdirSync(LINKEDIN_EXPORT
 const docx = (xml: string) => zipSync({ "[Content_Types].xml": strToU8("<Types/>"), "word/document.xml": strToU8(xml) });
 
 const OUT = {
-  name: "Vera", location: "", email: "", linkedin: "", education: [], certifications: [], languages: [], skills: "Node.js",
+  name: "Vera", location: "", email: "", phone: "", linkedin: "", education: [], certifications: [], languages: [], skills: "Node.js",
   jobs: [{ key: "dev", title: "Dev — Acme", dates: "2020", intro: "", bullets: ["Built APIs."] }],
 };
 function client(o: { tokens?: number; out?: unknown; stop?: string; error?: Error } = {}) {

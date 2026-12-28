@@ -172,7 +172,8 @@ Leave a field empty when the PDF doesn't show it.`;
 
 /** What Claude returns for a profile PDF. Plain fields, so it maps cleanly to a structured-output schema. */
 export const Extracted = z.object({
-  name: z.string(), location: z.string(), email: z.string(), linkedin: z.string(),
+  name: z.string(), location: z.string(), email: z.string(), phone: z.string(),
+  linkedin: z.string().describe("The profile's web address, empty if only the word LinkedIn is shown"),
   jobs: z.array(z.object({ key: z.string(), title: z.string(), dates: z.string(), intro: z.string(), bullets: z.array(z.string()) })),
   education: z.array(z.string()), certifications: z.array(z.string()),
   languages: z.array(z.object({ name: z.string(), level: z.string() })),
@@ -209,7 +210,9 @@ export async function extract(content: Anthropic.ContentBlockParam[], client: Pd
     taken.add(key);
     return { key, title: j.title, dates: j.dates, intro: j.intro || null, bullets: j.bullets };
   });
-  const profile = Profile.parse({ name: out.name, location: out.location, email: out.email, linkedin: out.linkedin, jobs,
+  const profile = Profile.parse({ name: out.name, location: out.location, email: out.email, phone: out.phone,
+    // A CV often shows just the word "LinkedIn" over a link the model can't see. That isn't an address.
+    linkedin: /linkedin\.com\/|^https?:/i.test(out.linkedin) ? out.linkedin.replace(/^(?!https?:)/i, "https://") : "", jobs,
     education: out.education, certifications: out.certifications, languages: out.languages.map((l) => [l.name, l.level]) });
   return { profile, skills: out.skills ? { [skillsLabel]: out.skills } : {} };
 }

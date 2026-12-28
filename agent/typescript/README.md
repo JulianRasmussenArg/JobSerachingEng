@@ -327,7 +327,7 @@ python ../../cv-generator/print_offer.py offer.json out
 ## Tests
 
 ```
-npm test            # node --test, 135 tests, no network or API key needed
+npm test            # node --test, 136 tests, no network or API key needed
 npm run typecheck   # tsc --noEmit, strict mode
 ```
 
