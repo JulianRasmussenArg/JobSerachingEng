@@ -1,0 +1,24 @@
+{
+  "company": "Lakeside Analytics",
+  "role": "Staff Backend Engineer (Go)",
+  "location": "Hybrid, 3 days a week in Austin, TX",
+  "salary": "",
+  "fit": "no",
+  "reason": "The role is hybrid in Austin and needs U.S. work authorization, and its two main must-haves, Go and Kafka, are technologies the candidate has never used.",
+  "hard_filters_failed": [
+    "Hybrid, 3 days a week in Austin. The candidate works 100% remote from Argentina.",
+    "Go is a must-have (5+ years in production) and the candidate has never used it.",
+    "Kafka is a must-have and the candidate has never used it."
+  ],
+  "matches": [
+    { "requirement": "Mentoring engineers", "evidence": "1:1s, feedback and career growth.", "source": "em" },
+    { "requirement": "Postgres", "evidence": "Postgres is in the skills list.", "source": "skills" }
+  ],
+  "gaps": [
+    { "requirement": "5+ years writing Go in production", "mandatory": true, "note": "Never used." },
+    { "requirement": "Kafka and event-driven systems at scale", "mandatory": true, "note": "Never used." },
+    { "requirement": "Kubernetes", "mandatory": true, "note": "Not in the profile. The closest is Docker." },
+    { "requirement": "Authorized to work in the United States", "mandatory": true, "note": "Nothing in the profile says so." }
+  ],
+  "draft": null
+}

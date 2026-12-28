@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Job fit agent</title>
+<meta name="description" content="Upload your CV, paste a job post, and see how well it fits, with evidence and gaps. Get an honest tailored CV and cover letter.">
+<link rel="icon" href="/web/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/web/style.css">
+<script type="module" src="/web/main.ts"></script>
+</head>
+<body>
+<header class="wrap">
+  <h1>See how a job fits you, gaps included</h1>
+  <p class="lede">Add your CV and a job post. The agent matches each requirement to your real experience, says plainly what is missing, and drafts a CV and cover letter that claim nothing you haven't done.</p>
+</header>
+
+<main class="wrap">
+  <noscript><p class="note bad">This page needs JavaScript.</p></noscript>
+
+  <section class="card" id="token-card" hidden>
+    <label for="token">Access code</label>
+    <input id="token" type="password" autocomplete="off">
+    <p class="hint">This server is private. Ask its owner for the code.</p>
+  </section>
+
+  <div class="inputs">
+    <section class="card" aria-labelledby="cv-h">
+      <h2 id="cv-h">Your CV</h2>
+      <fieldset class="switch">
+        <legend class="sr">Whose CV to use</legend>
+        <label><input type="radio" name="who" value="mine" checked><span>My CV</span></label>
+        <label><input type="radio" name="who" value="sample"><span id="sample-name">Sample candidate</span></label>
+      </fieldset>
+
+      <div id="mine">
+        <div id="import">
+          <div id="drop" class="drop">
+            <p><label class="button" for="file">Choose a file</label><input class="sr" id="file" type="file" accept=".pdf,.docx,.txt,.md,.zip,.json"></p>
+            <p class="hint">PDF, Word (.docx), text, your LinkedIn data export (.zip) or a profile saved here (.json). You can also drop it on this box.</p>
+          </div>
+          <details>
+            <summary>Paste the text instead</summary>
+            <label for="cv-text">Your CV as text</label>
+            <textarea id="cv-text" rows="8" maxlength="60000"></textarea>
+            <button id="read-text" type="button" class="quiet">Read this text</button>
+          </details>
+          <p><button id="by-hand" type="button" class="link">Fill it in by hand</button></p>
+          <p class="hint">Your CV is sent to Claude, by Anthropic, to be read. This server doesn't store or log it. A copy stays in this browser tab until you close it.</p>
+        </div>
+        <p id="cv-status" class="status" role="status"></p>
+        <form id="profile" hidden novalidate></form>
+      </div>
+      <div id="sample" hidden>
+        <p id="sample-note"></p>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="post-h">
+      <h2 id="post-h">The job post</h2>
+      <label for="post">Paste the full description, in any language</label>
+      <textarea id="post" rows="16" placeholder="Title, company, location, responsibilities, requirements"></textarea>
+      <button id="go" type="button">Check the fit</button>
+      <p id="quota" class="hint"></p>
+      <p id="status" class="status" role="status"></p>
+    </section>
+  </div>
+
+  <section class="card" id="examples" aria-labelledby="ex-h">
+    <h2 id="ex-h">See a saved example</h2>
+    <p>Three fictional posts checked against Alex Sample, a fictional candidate. They open at once and don't use up a live check.</p>
+    <div class="row">
+      <button type="button" class="quiet" data-example="01-engineering-manager">Engineering manager</button>
+      <button type="button" class="quiet" data-example="02-solutions-architect">Solutions architect</button>
+      <button type="button" class="quiet" data-example="03-staff-engineer-go">Staff engineer, Go</button>
+    </div>
+    <p id="ex-status" class="status" role="status"></p>
+  </section>
+
+  <section id="result" class="card" aria-labelledby="result-h" tabindex="-1" hidden></section>
+</main>
+
+<footer class="wrap">
+  <p>Built with Claude. Read every draft before you send it: the agent checks numbers, roles and technologies against your CV, but only you know if a sentence is fair. <a href="https://github.com/JulianRasmussenArg/JobSerachingEng/tree/main/agent">How it works, and the code</a></p>
+</footer>
+</body>
+</html>

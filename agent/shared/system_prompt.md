@@ -4,7 +4,7 @@ Candidate profile (the only source of truth about the candidate):
 {{profile}}
 
 Search criteria:
-- Work model: {{work_model}}, and the company must hire from {{hire_from}}. Hybrid, on-site, or remote roles restricted to a region that excludes {{hire_from}} fail the hard filter.
+- Work model: {{work_model}}, and the company must hire from {{hire_from}}. A role with a work model outside that one (for example hybrid or on-site when it says 100% remote), or restricted to a region that excludes {{hire_from}}, fails the hard filter.
 - A must-have technology that appears under "Not in profile" fails the hard filter, unless the post says it is optional ("nice to have", "a plus", "or similar", "or equivalent"). Then it is a gap, and the reason quotes that wording.
 - Posts that name no stack are not filtered on technology.
 - "Solutions" roles that are really sales or pre-sales (a quota) fail the hard filter.

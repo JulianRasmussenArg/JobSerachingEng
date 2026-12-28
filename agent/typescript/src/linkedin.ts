@@ -14,9 +14,11 @@ import { unzipSync, strFromU8 } from "fflate";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { z } from "zod";
+import { Incomplete, Refused } from "./agent.ts";
 import { Profile, slug, type Job } from "./profile.ts";
 
-export const MODEL = "claude-opus-5-5";
+/** Reads CVs. Copying facts into fields is Haiku's kind of work, so JOBAGENT_MODEL doesn't change it. */
+export const MODEL = "claude-haiku-5-5";
 type Row = Record<string, string>;
 
 const norm = (s: string | undefined) => (s ?? "").toLowerCase().replace(/[^a-z]/g, "");
@@ -61,8 +63,13 @@ function readFiles(path: string): Map<string, string> {
   }
   const buf = readFileSync(path);
   if (buf[0] !== 0x50 || buf[1] !== 0x4b) throw new Error(`expected the LinkedIn export ZIP or its unzipped folder: ${path}`);
-  for (const [name, data] of Object.entries(unzipSync(buf)))
-    if (name.toLowerCase().endsWith(".csv")) out.set(norm(basename(name).slice(0, -4)), stripBom(strFromU8(data)));
+  return zipFiles(buf);
+}
+
+function zipFiles(zip: Uint8Array): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [name, data] of Object.entries(unzipSync(zip, { filter: (f) => f.name.toLowerCase().endsWith(".csv") })))
+    out.set(norm(basename(name).slice(0, -4)), stripBom(strFromU8(data)));
   return out;
 }
 
@@ -106,7 +113,15 @@ export interface Imported { profile: Profile; skills: Record<string, string> }
 
 /** Returns the profile and skills from a LinkedIn data export ZIP or folder. */
 export function fromExport(path: string): Imported {
-  const files = readFiles(path);
+  return build(readFiles(path));
+}
+
+/** The same, from the ZIP's bytes: an upload never has to touch the disk. */
+export function fromExportZip(zip: Uint8Array): Imported {
+  return build(zipFiles(zip));
+}
+
+function build(files: Map<string, string>): Imported {
   const prof = rows(files, "Profile")[0] ?? {};
   const name = [get(prof, "First Name"), get(prof, "Last Name")].filter(Boolean).join(" ") || "Unnamed";
 
@@ -168,18 +183,24 @@ export interface PdfClient { messages: { parse: (params: any) => Promise<any> } 
 
 /** Returns the profile and skills from a LinkedIn profile PDF, read by Claude. */
 export async function fromPdf(path: string, client: PdfClient = new Anthropic()): Promise<Imported> {
-  const data = readFileSync(path).toString("base64");
+  return extract([pdfBlock(readFileSync(path)), { type: "text", text: PDF_PROMPT }], client);
+}
+
+export function pdfBlock(pdf: Uint8Array): Anthropic.DocumentBlockParam {
+  return { type: "document", source: { type: "base64", media_type: "application/pdf", data: Buffer.from(pdf).toString("base64") } };
+}
+
+/** One Claude call that turns a document into profile data. fromPdf() and the web API's CV upload share it. */
+export async function extract(content: Anthropic.ContentBlockParam[], client: PdfClient, skillsLabel = "From LinkedIn"): Promise<Imported> {
   const response = await client.messages.parse({
     model: MODEL,
     max_tokens: 16000,
-    messages: [{ role: "user", content: [
-      { type: "document", source: { type: "base64", media_type: "application/pdf", data } },
-      { type: "text", text: PDF_PROMPT },
-    ] }],
+    messages: [{ role: "user", content }],
     output_config: { effort: "low", format: zodOutputFormat(Extracted) },
   });
+  if (response.stop_reason === "refusal") throw new Refused("could not read the profile (stop_reason=refusal)");
   if (response.stop_reason !== "end_turn" || response.parsed_output == null)
-    throw new Error(`could not read the profile PDF (stop_reason=${response.stop_reason})`);
+    throw new Incomplete(`could not read the profile (stop_reason=${response.stop_reason})`);
   const out = Extracted.parse(response.parsed_output);
   // Re-key in code: keys must be valid and unique whatever the model returned.
   const taken = new Set<string>();
@@ -190,5 +211,5 @@ export async function fromPdf(path: string, client: PdfClient = new Anthropic())
   });
   const profile = Profile.parse({ name: out.name, location: out.location, email: out.email, linkedin: out.linkedin, jobs,
     education: out.education, certifications: out.certifications, languages: out.languages.map((l) => [l.name, l.level]) });
-  return { profile, skills: out.skills ? { "From LinkedIn": out.skills } : {} };
+  return { profile, skills: out.skills ? { [skillsLabel]: out.skills } : {} };
 }
