@@ -23,6 +23,18 @@ function termRx(t: string): RegExp {
   return new RegExp(`(?<![\\w.#])${escape(t)}(?![\\w#+])`);
 }
 
+/**
+ * A letter's opening names the job, and a title such as "Backend Engineer (Go)" names a
+ * technology without claiming it. Takes the title out where the wording refers to the opening
+ * ("the ... role", "applying for ...", "puesto de ..."), so "I am a Go developer" still counts.
+ */
+function withoutJobTitle(paragraph: string, titles: string[]): string {
+  let text = paragraph;
+  for (const t of titles.map((x) => x.trim()).filter(Boolean))
+    text = text.replace(new RegExp(`(\\b(?:the|your|for|puesto de|posición de|rol de|vacante de|búsqueda de)\\s+["“]?)${escape(t)}(?![\\w#+])`, "gi"), "$1");
+  return text;
+}
+
 export interface CheckOptions {
   /** The person saw that a hard filter failed and asked for the drafts anyway. Every other rule still holds. */
   draftAnyway?: boolean;
@@ -72,7 +84,7 @@ export function check(a: FitAnalysis, c: CandidateFile, { draftAnyway = false }:
     issues.push("a hard filter failed but the cover letter has no paragraph naming it");
   L.paragraphs.forEach((p, i) => {
     if (i !== L.gaps_paragraph)
-      for (const t of claims(p)) issues.push(`cover letter paragraph ${i + 1} mentions '${t}' outside the gaps paragraph`);
+      for (const t of claims(i === 0 ? withoutJobTitle(p, [L.role, a.role]) : p)) issues.push(`cover letter paragraph ${i + 1} mentions '${t}' outside the gaps paragraph`);
   });
   return issues;
 }

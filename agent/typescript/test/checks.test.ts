@@ -95,3 +95,25 @@ describe("drafts asked for although a hard filter failed", () => {
     assert.deepEqual(anyway(d), ["a hard filter failed but the cover letter has no paragraph naming it"]);
   });
 });
+
+describe("a job title that names a technology the candidate lacks", () => {
+  const letter = (first: string, role = "Staff Backend Engineer (Go)") => {
+    const d = good({ role });
+    d.draft.letter.role = role;
+    d.draft.letter.paragraphs[0] = first;
+    return run(d);
+  };
+  test("can be named in the letter's opening", () => {
+    assert.deepEqual(letter("I am applying for the Staff Backend Engineer (Go) role at Northwind Freight."), []);
+    assert.deepEqual(letter("Me postulo al puesto de Go Developer.", "Go Developer"), []);
+  });
+  test("but not claimed, there or anywhere else", () => {
+    const issue = "cover letter paragraph 1 mentions 'Go' outside the gaps paragraph";
+    assert.deepEqual(letter("I am a Go Developer with years of experience.", "Go Developer"), [issue]);
+    assert.deepEqual(letter("I am applying for the Go Developer role. I know Go well.", "Go Developer"), [issue]);
+    const d = good({ role: "Go Developer" });
+    d.draft.letter.role = "Go Developer";
+    d.draft.letter.paragraphs[1] = "I was the Go Developer at Globex.";
+    assert.deepEqual(run(d), ["cover letter paragraph 2 mentions 'Go' outside the gaps paragraph"]);
+  });
+});

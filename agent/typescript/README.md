@@ -112,13 +112,15 @@ several profiles in memory.
 | `paths.ts` | — | Locates `agent/shared` and the default profile. |
 | `index.ts` | `__init__.py` | Public API. |
 
-Four differences:
+Five differences:
 
 - **The candidate is passed in, not global.** Python loads the candidate once at import.
   Here `analyze()` and `check()` take it as an argument, defaulting to `profile.load()`,
   so tests never depend on `JOBAGENT_PROFILE`.
 - **Drafts on request.** `analyze(post, { draftAnyway: true })` writes the drafts even when a
   hard filter fails. Only this version has it, for the web page.
+- **The job title can name a technology.** The letter's opening may say "the Backend
+  Engineer (Go) role" when the candidate lacks Go. The other ports still flag it.
 - **PDFs go through Python.** The PDF builder is Python, so `--pdf` writes an offer JSON
   and calls `cv-generator/print_offer.py` (see below). Only the web page prints its own.
 - **The model is cheaper.** This version uses Claude Haiku 5.5 by default, because it runs
@@ -235,8 +237,8 @@ traffic. The hard cap is the monthly spend limit of the API key's workspace: set
 ### The model
 
 `JOBAGENT_MODEL` picks the model that analyzes posts, in the server and in the CLI. On
-Render, edit its value in `render.yaml` and push, or change it in the service's Environment
-tab. Prices are per million tokens, as of December 2026:
+Render, change it in the service's Environment tab. Editing `render.yaml` only reaches a
+service that is linked to the Blueprint, after its next sync. Prices are per million tokens, as of December 2026:
 
 | `JOBAGENT_MODEL` | Input / output | When |
 |---|---|---|
@@ -333,7 +335,7 @@ python ../../cv-generator/print_offer.py offer.json out
 ## Tests
 
 ```
-npm test            # node --test, 141 tests, no network or API key needed
+npm test            # node --test, 143 tests, no network or API key needed
 npm run typecheck   # tsc --noEmit, strict mode
 ```
 
