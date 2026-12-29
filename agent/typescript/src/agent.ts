@@ -6,6 +6,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { z } from "zod";
 import { check, checkScreening, usefulQuestions } from "./checks.ts";
+import { experienceNote } from "./experience.ts";
 import { load, type CandidateFile } from "./profile.ts";
 import { ASK, DRAFT_ANYWAY, SCREEN_ONLY, screenMessage, systemPrompt, userMessage } from "./prompt.ts";
 import { FitAnalysis, FitWithQuestions, Screening, type Question } from "./schema.ts";
@@ -91,7 +92,7 @@ export async function analyze(postText: string, opts: AnalyzeOptions = {}): Prom
   if (!postText.trim()) throw new Error("empty job post");
   const candidate = opts.candidate ?? load();
   const { output, ...usage } = await request(opts, {
-    system: systemPrompt(candidate) + (opts.draftAnyway ? DRAFT_ANYWAY : "") + (opts.ask ? ASK : ""),
+    system: systemPrompt(candidate) + experienceNote(candidate) + (opts.draftAnyway ? DRAFT_ANYWAY : "") + (opts.ask ? ASK : ""),
     content: userMessage(postText),
     schema: opts.ask ? FitWithQuestions : FitAnalysis,
     maxTokens: 16000,
@@ -107,7 +108,7 @@ export async function screen(postText: string, opts: AnalyzeOptions = {}): Promi
   if (!postText.trim()) throw new Error("empty job post");
   const candidate = opts.candidate ?? load();
   const { output, ...usage } = await request(opts, {
-    system: systemPrompt(candidate) + SCREEN_ONLY, content: screenMessage(postText), schema: Screening, maxTokens: 8000,
+    system: systemPrompt(candidate) + experienceNote(candidate) + SCREEN_ONLY, content: screenMessage(postText), schema: Screening, maxTokens: 8000,
   });
   const analysis = Screening.parse(output);
   return { analysis, issues: checkScreening(analysis, candidate), ...usage };

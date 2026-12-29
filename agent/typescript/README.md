@@ -110,12 +110,13 @@ several profiles in memory.
 | `cv.ts` | — | Turns an uploaded CV (PDF, Word, text or LinkedIn ZIP) into a profile. |
 | `pdf.ts` | — | Prints the CV and the letter to PDF without Python or Chrome, for the web page. |
 | `link.ts`, `html.ts` | — | Download a job post from a link, safely, and get its text. |
+| `experience.ts` | — | Time worked, from the dates of the jobs. |
 | `compare.ts` | — | Judge several posts and rank them by fit. |
 | `site.ts` | — | Loads the page's files (`../web`) and strips their types. |
 | `paths.ts` | — | Locates `agent/shared` and the default profile. |
 | `index.ts` | `__init__.py` | Public API. |
 
-Seven differences:
+Eight differences:
 
 - **The candidate is passed in, not global.** Python loads the candidate once at import.
   Here `analyze()` and `check()` take it as an argument, defaulting to `profile.load()`,
@@ -123,6 +124,11 @@ Seven differences:
 - **Questions, links and comparisons.** `analyze(post, { ask: true })` also returns questions
   for the candidate, `readLink(url)` gets a post from its page, and `compare(posts)` ranks
   several. Only this version has them. See [How it acts as an agent](#how-it-acts-as-an-agent).
+- **Years of experience are computed in code.** `experience.ts` adds up the dates of the jobs
+  (overlaps count once, breaks don't count, unclear dates are left out and named) and gives
+  the model the total and the time in each job. Left to add them up itself, the model once
+  reported "10+ years" as missing for a candidate who had worked since 2015. The drafts
+  don't quote these figures, because the checks only accept numbers written in the profile.
 - **A post can't close its own tag.** `</job_post>` is removed from the text of a post before
   it goes into the prompt.
 - **Drafts on request.** `analyze(post, { draftAnyway: true })` writes the drafts even when a
@@ -411,7 +417,7 @@ python ../../cv-generator/print_offer.py offer.json out
 ## Tests
 
 ```
-npm test            # node --test, 185 tests, no network or API key needed
+npm test            # node --test, 192 tests, no network or API key needed
 npm run typecheck   # tsc --noEmit, strict mode
 ```
 
@@ -427,6 +433,7 @@ the same cases.
 | `compare.test.ts` | The order, one call per post, a post that fails, the checks without drafts, and which questions are kept. |
 | `link.test.ts` | Addresses that must not be reached (private, mapped, odd spellings, names, redirects), limits, compression, charsets and every error message, against local servers. |
 | `html.test.ts` | Text from HTML, broken and hostile pages, and `JobPosting` data. |
+| `experience.test.ts` | Date formats in English and Spanish, unclear dates, overlaps and breaks, and that both prompts get the figures. |
 | `offer.test.ts` | Mapping to the cv-generator format. |
 | `profile.test.ts` | Validation, every edit, warnings and import merging. **Saving writes exactly the same bytes as Python**, so both CLIs can edit the same file. |
 | `linkedin.test.ts` | The export from a folder and from a ZIP, the CSV parser (quotes and line breaks), descriptions split into bullets, and the PDF path with a fake client. |
