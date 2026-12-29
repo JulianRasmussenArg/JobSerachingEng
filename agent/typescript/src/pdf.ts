@@ -18,6 +18,9 @@ type Doc = PDFKit.PDFDocument;
 const MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const MONTHS_ES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
+/** YYYY-MM-DD, the only form the letter's date is accepted in. */
+export const DAY_PATTERN = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
 /** The date as the letter prints it. `day` is YYYY-MM-DD, so no time zone can shift it. */
 export function longDate(day: string, es: boolean): string {
   const [y, m, d] = day.split("-").map(Number);
@@ -144,4 +147,10 @@ export function letterPdf(profile: Profile, offer: Offer, day: string): Promise<
   para(`${es ? "Saludos," : "Sincerely,"}\n${p.name}`);
   doc.end();
   return done;
+}
+
+/** "Alex Sample - CV (Engineering Manager, Northwind Freight).pdf", without characters a file name can't have. */
+export function pdfName(kind: "cv" | "letter", profile: Profile, offer: Offer): string {
+  return `${profile.name} - ${kind === "cv" ? "CV" : "Cover letter"} (${offer.role}, ${offer.company})`
+    .toWellFormed().replace(/[\u0000-\u001f\u007f"*/:<>?\\|]/g, " ").replace(/\s+/g, " ").slice(0, 150).trim() + ".pdf";
 }

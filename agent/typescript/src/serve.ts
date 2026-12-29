@@ -13,6 +13,9 @@
  *   DAILY_LIMIT              analyses per day for the whole server, default 10 (0 = off); a comparison counts as 2
  *   LINK_LIMIT_PER_HOUR      per client, job posts read from a link, default 30 (0 = off)
  *   IMPORT_DAILY_LIMIT       CVs read by Claude per day for the whole server, default 10 (0 = off)
+ *   MCP_LINKS_PER_HOUR       links read through /mcp, all users together, default 120 (0 = off)
+ *   MCP_APPLICATIONS_PER_HOUR  applications printed through /mcp, all users together, default 60 (0 = off)
+ *   PUBLIC_URL               the address people use, for the download links of /mcp (Render sets RENDER_EXTERNAL_URL by itself)
  *   TRUST_PROXY              1 to read the client address from X-Forwarded-For (set it behind Render, Cloud Run...)
  */
 import Anthropic from "@anthropic-ai/sdk";
@@ -42,6 +45,9 @@ const server = createApi({
   perDay: int(env.DAILY_LIMIT, 10),
   linksPerClientPerHour: int(env.LINK_LIMIT_PER_HOUR, 30),
   importsPerDay: int(env.IMPORT_DAILY_LIMIT, 10),
+  mcpLinksPerHour: int(env.MCP_LINKS_PER_HOUR, 120),
+  mcpApplicationsPerHour: int(env.MCP_APPLICATIONS_PER_HOUR, 60),
+  publicUrl: env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || undefined,
   trustProxy: env.TRUST_PROXY === "1" || env.TRUST_PROXY === "true",
 });
 // One analysis can take a few minutes at high effort; don't let Node cut it off.

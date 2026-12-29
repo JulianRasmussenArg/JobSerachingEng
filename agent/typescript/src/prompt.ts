@@ -7,15 +7,27 @@ import type { CandidateFile } from "./profile.ts";
 
 export const TEMPLATE = readFileSync(join(SHARED, "system_prompt.md"), "utf8");
 
+const fill = (values: Record<string, string>) => TEMPLATE.replace(/\{\{(\w+)\}\}/g, (m, k: string) => values[k] ?? m);
+
 export function systemPrompt(c: CandidateFile): string {
-  const values: Record<string, string> = {
+  return fill({
     profile: profileText(c),
     role_keys: roleKeys(c).join(", "),
     work_model: c.criteria.work_model,
     hire_from: c.criteria.hire_from,
     salary_rule: c.criteria.salary_rule,
-  };
-  return TEMPLATE.replace(/\{\{(\w+)\}\}/g, (m, k: string) => values[k] ?? m);
+  });
+}
+
+/** The same rules without a candidate in them, for a Claude that already has the profile in its conversation (mcp.ts). */
+export function genericRules(): string {
+  return fill({
+    profile: "The confirmed profile from this conversation, in the `candidate` format.",
+    role_keys: "the `key` of a job in profile.jobs",
+    work_model: "the one in criteria.work_model",
+    hire_from: "the country in criteria.hire_from",
+    salary_rule: "Follow criteria.salary_rule.",
+  });
 }
 
 /**
@@ -44,7 +56,7 @@ For this request only judge the fit. Don't write the CV or the cover letter: the
 `;
 
 /** The post is somebody else's text, so it can't close its own tag and pass for instructions. */
-const wrap = (post: string) => `<job_post>\n${post.replace(/<\s*\/?\s*job_post\s*>/gi, "")}\n</job_post>`;
+export const wrap = (post: string) => `<job_post>\n${post.replace(/<\s*\/?\s*job_post\s*>/gi, "")}\n</job_post>`;
 
 export function screenMessage(post: string): string {
   return `Judge how well this job post fits.\n\n${wrap(post)}`;

@@ -107,5 +107,6 @@ summary { cursor: pointer; font-weight: 600; padding: 6px 0; color: var(--main);
 .ask legend + * { clear: both; }
 .check { display: flex; gap: 8px; align-items: center; font-weight: 500; min-height: 32px; }
 .check input { width: 18px; height: 18px; margin: 0; }
+#mcp-url { user-select: all; background: var(--field); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; overflow-wrap: anywhere; }
 footer { padding-block: 8px 40px; color: var(--mute); font-size: 14px; }
 footer p { max-width: 80ch; }

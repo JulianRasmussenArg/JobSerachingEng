@@ -470,7 +470,8 @@ SDK takes the schema as JSON, so that port sends the shared file itself, made st
 - The TypeScript version also runs as a web page and an HTTP API (`npm run serve`), where
   anyone can add their own CV, check a post and download the PDFs. It has a Dockerfile and a
   Render Blueprint (`render.yaml`) to deploy it. See
-  [`typescript/README.md`](typescript/README.md#web-page).
+  [`typescript/README.md`](typescript/README.md#web-page). It is an MCP server too, so people can
+  use it [from their own Claude](typescript/README.md#mcp-server-use-it-from-your-own-claude).
 - The applications tracker is in Python only. Porting it means reading and writing
   `shared/tracker.schema.json` and reusing the cases in `tests/test_tracker.py`.
 - The tracker doesn't read email. Updating it from the companies' answers in Gmail, with
