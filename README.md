@@ -33,7 +33,7 @@ python -m jobagent track add "Example Corp" "Tech Lead" --status applied   # the
 python -m unittest discover -s tests -t .   # 96 unit tests, no API key needed
 ```
 
-The TypeScript version (Node.js 22.18+) works the same way: `cd agent/typescript && npm install && node src/cli.ts analyze ../shared/examples/01-engineering-manager.txt`. Run its tests with `npm test`. It also runs as a web page (`npm run serve`, then open http://localhost:8080) where anyone can add their CV, paste a post, see the fit and download the CV and cover letter, with an HTTP API behind it. It deploys to Render from `render.yaml` or to any container host from its Dockerfile, with the API key kept on the server. See [`agent/typescript/README.md`](agent/typescript/README.md).
+The TypeScript version (Node.js 22.18+) works the same way: `cd agent/typescript && npm install && node src/cli.ts analyze ../shared/examples/01-engineering-manager.txt`. Run its tests with `npm test`. It also runs as a web page (`npm run serve`, then open http://localhost:8080) where anyone can add their CV, paste a post or its link, compare several posts, answer the agent's questions, see the fit and download the CV and cover letter, with an HTTP API behind it. It deploys to Render from `render.yaml` or to any container host from its Dockerfile, with the API key kept on the server. See [`agent/typescript/README.md`](agent/typescript/README.md).
 
 The Java version (Java 21+, Maven) too: `cd agent/java && mvn package && java -jar target/jobagent.jar analyze ../shared/examples/01-engineering-manager.txt`. `mvn package` runs its 80 tests first. See [`agent/java/README.md`](agent/java/README.md).
 

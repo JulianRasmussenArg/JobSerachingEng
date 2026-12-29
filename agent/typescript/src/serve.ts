@@ -10,13 +10,16 @@
  *   JOBAGENT_API_TOKEN       when set, callers must send "Authorization: Bearer <token>"
  *   ALLOWED_ORIGINS          comma-separated origins allowed from browsers, or *
  *   RATE_LIMIT_PER_HOUR      per client, Claude calls, default 10 (0 = off)
- *   DAILY_LIMIT              analyses per day for the whole server, default 10 (0 = off)
+ *   DAILY_LIMIT              analyses per day for the whole server, default 10 (0 = off); a comparison counts as 2
+ *   LINK_LIMIT_PER_HOUR      per client, job posts read from a link, default 30 (0 = off)
  *   IMPORT_DAILY_LIMIT       CVs read by Claude per day for the whole server, default 10 (0 = off)
  *   TRUST_PROXY              1 to read the client address from X-Forwarded-For (set it behind Render, Cloud Run...)
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { analyze, MODEL } from "./agent.ts";
+import { compare } from "./compare.ts";
 import { read } from "./cv.ts";
+import { readLink } from "./link.ts";
 import { load, parseCandidate } from "./profile.ts";
 import { createApi } from "./server.ts";
 
@@ -29,12 +32,15 @@ if (!env.ANTHROPIC_API_KEY && !env.ANTHROPIC_AUTH_TOKEN)
 const client = new Anthropic(); // one client, reused by every request
 const server = createApi({
   analyze: (post, opts) => analyze(post, { ...opts, client }),
+  compare: (posts, opts) => compare(posts, { ...opts, client }),
+  readLink,
   readCv: (file) => read(file, client),
   candidate,
   token: env.JOBAGENT_API_TOKEN || undefined,
   allowedOrigins: (env.ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
   perClientPerHour: int(env.RATE_LIMIT_PER_HOUR, 10),
   perDay: int(env.DAILY_LIMIT, 10),
+  linksPerClientPerHour: int(env.LINK_LIMIT_PER_HOUR, 30),
   importsPerDay: int(env.IMPORT_DAILY_LIMIT, 10),
   trustProxy: env.TRUST_PROXY === "1" || env.TRUST_PROXY === "true",
 });

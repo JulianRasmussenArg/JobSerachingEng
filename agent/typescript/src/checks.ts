@@ -4,7 +4,7 @@
  */
 import { profileText, roleKeys, roleText } from "./candidate.ts";
 import type { CandidateFile } from "./profile.ts";
-import type { FitAnalysis } from "./schema.ts";
+import type { FitAnalysis, Question, Screening } from "./schema.ts";
 
 const NUM = /\d[\d,.]*\+?/g;
 
@@ -40,20 +40,50 @@ export interface CheckOptions {
   draftAnyway?: boolean;
 }
 
-export function check(a: FitAnalysis, c: CandidateFile, { draftAnyway = false }: CheckOptions = {}): string[] {
+/** The verdict has to agree with the hard filters. */
+function verdictIssues(a: Screening): string[] {
   const issues: string[] = [];
+  if (a.fit === "no" && !a.hard_filters_failed.length) issues.push("fit is 'no' but no hard filter is listed");
+  if (a.hard_filters_failed.length && a.fit !== "no") issues.push(`a hard filter failed but fit is '${a.fit}'`);
+  return issues;
+}
+
+/** Every match has to cite a role that exists. */
+function sourceIssues(a: Screening, keys: Set<string>): string[] {
+  return a.matches.filter((m) => !keys.has(m.source) && m.source !== "skills")
+    .map((m) => `match '${m.requirement}' cites unknown source '${m.source}'`);
+}
+
+/** The rules that need no draft, for posts that are only compared. */
+export function checkScreening(a: Screening, c: CandidateFile): string[] {
+  return [...verdictIssues(a), ...sourceIssues(a, new Set(roleKeys(c)))];
+}
+
+const MAX_QUESTIONS = 3;
+
+/** Drops questions the candidate has already answered with "never used", repeats, and any beyond the limit. */
+export function usefulQuestions(questions: Question[], c: CandidateFile): Question[] {
+  const known = c.not_in_profile.map((t) => new RegExp(termRx(t.trim()).source, "i"));
+  const seen = new Set<string>();
+  return questions.filter((q) => {
+    const topic = q.topic.trim().toLowerCase();
+    if (!topic || !q.question.trim() || seen.has(topic) || known.some((rx) => rx.test(topic))) return false;
+    seen.add(topic);
+    return true;
+  }).slice(0, MAX_QUESTIONS);
+}
+
+export function check(a: FitAnalysis, c: CandidateFile, { draftAnyway = false }: CheckOptions = {}): string[] {
+  const issues = verdictIssues(a);
   const keys = new Set(roleKeys(c));
   const terms = c.not_in_profile.map((t) => [t, termRx(t)] as const);
   const claims = (text: string) => terms.filter(([, rx]) => rx.test(text)).map(([t]) => t);
 
-  if (a.fit === "no" && !a.hard_filters_failed.length) issues.push("fit is 'no' but no hard filter is listed");
-  if (a.hard_filters_failed.length && a.fit !== "no") issues.push(`a hard filter failed but fit is '${a.fit}'`);
   if (a.fit === "no" && a.draft !== null && !draftAnyway) issues.push("drafted an application for a post that failed a hard filter");
   if (a.fit !== "no" && a.draft === null) issues.push("no draft for a post that passed the filters");
   if (a.fit === "no" && a.draft === null && draftAnyway) issues.push("no draft, although it was asked for");
 
-  for (const m of a.matches)
-    if (!keys.has(m.source) && m.source !== "skills") issues.push(`match '${m.requirement}' cites unknown source '${m.source}'`);
+  issues.push(...sourceIssues(a, keys));
 
   const d = a.draft;
   if (!d) return issues;

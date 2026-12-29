@@ -11,7 +11,7 @@ import { EXAMPLES, GOOD, LINKEDIN_EXPORT, good, parse } from "./helpers.ts";
 const POST = join(EXAMPLES, "01-engineering-manager.txt");
 
 function result(a: unknown, issues: string[] = []): AnalysisResult {
-  return { analysis: parse(a), issues, ok: !issues.length, model: "claude-haiku-5-5", inputTokens: 4100, outputTokens: 2300 };
+  return { analysis: parse(a), issues, ok: !issues.length, questions: [], model: "claude-haiku-5-5", inputTokens: 4100, outputTokens: 2300 };
 }
 
 async function run(args: string[], r?: AnalysisResult) {

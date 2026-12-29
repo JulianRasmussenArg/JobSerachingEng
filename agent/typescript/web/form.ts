@@ -84,6 +84,43 @@ export function toCandidate(f: ProfileForm): CandidateFile {
   };
 }
 
+/** What the person said to one of the agent's questions. */
+export interface AnswerForm {
+  topic: string;
+  text: string;
+  /** Key of the job where they did it, or "" when it wasn't in a job. */
+  where: string;
+  /** They have never used or done it. */
+  never: boolean;
+}
+
+/**
+ * Writes the answers into the profile, so the next analysis has them as facts and the checks
+ * hold the drafts to them. An answer becomes a line of the job it belongs to; outside a job it
+ * is a skill with a limit; "never" goes to the list no draft may claim. Returns how many were used.
+ */
+export function applyAnswers(f: ProfileForm, answers: AnswerForm[]): number {
+  const add = (text: string, line: string) => (lines(text).includes(line) ? text : [text.trimEnd(), line].filter(Boolean).join("\n"));
+  let used = 0;
+  for (const a of answers) {
+    // Commas and colons separate items in the form's lists.
+    const topic = a.topic.replace(/[,:\s]+/g, " ").trim();
+    const text = a.text.replace(/\s+/g, " ").trim();
+    if (!topic || (!a.never && !text)) continue;
+    used++;
+    const job = f.jobs.find((j) => j.key === a.where);
+    if (a.never) {
+      const known = f.lacks.split(/[,\n]/).map((t) => t.trim()).filter(Boolean);
+      if (!known.some((t) => t.toLowerCase() === topic.toLowerCase())) f.lacks = [...known, topic].join(", ");
+    } else if (job) job.text = add(job.text, `- ${topic}: ${text}`);
+    else f.limited = add(f.limited, `${topic}: ${text}`);
+  }
+  return used;
+}
+
+/** True when the box has a link and nothing else, so the agent should read the post from there. */
+export const isLink = (text: string) => /^https?:\/\/\S+$/i.test(text.trim());
+
 /** What is still missing before an analysis can run, as {field, message}. */
 export function missing(f: ProfileForm): { field: "name" | "country" | "jobs"; message: string }[] {
   const out: { field: "name" | "country" | "jobs"; message: string }[] = [];

@@ -7,12 +7,16 @@
  *   GET  /health    liveness probe for the hosting platform
  *   POST /profile   a CV file (PDF, .docx, text or LinkedIn export ZIP) as the raw body -> a candidate
  *   POST /analyze   {"post": "...", "effort": "low" | "medium" | "high", "candidate": {...}, "draft_anyway": false}  (or the post as text/plain)
+ *   POST /post      {"url": "https://..."} -> the text of the job post at that link
+ *   POST /compare   {"posts": ["...", "..."], "candidate": {...}, "effort": "medium"} -> the posts ranked by fit, without drafts
  *   POST /pdf       {"kind": "cv" | "letter", "analysis": {...}, "candidate": {...}, "date": "YYYY-MM-DD"} -> a PDF
  *
  * "draft_anyway": true asks for the drafts even when a hard filter fails. /pdf needs it too, to
  * print them. The verdict and every other check stay the same.
  *
- * Without "candidate", /analyze and /pdf use the server's own candidate.
+ * "ask": true on /analyze lets the agent return questions about what the CV doesn't say.
+ *
+ * Without "candidate", /analyze, /compare and /pdf use the server's own candidate.
  *
  * Every Claude call costs money, so the server protects the key: an optional bearer token, a
  * per-client hourly limit on every call that reaches Claude, daily limits for the whole server
@@ -30,7 +34,9 @@ import { timingSafeEqual } from "node:crypto";
 import { Incomplete, MODEL, Refused, type AnalysisResult, type Effort } from "./agent.ts";
 import { profileText } from "./candidate.ts";
 import { check } from "./checks.ts";
+import type { Compared } from "./compare.ts";
 import { CvError, detect, type CvFile } from "./cv.ts";
+import { LinkError, type LinkedPost } from "./link.ts";
 import type { Imported } from "./linkedin.ts";
 import { toOffer } from "./offer.ts";
 import { cvPdf, letterPdf } from "./pdf.ts";
@@ -38,12 +44,20 @@ import { parseCandidate, ProfileError, type CandidateFile } from "./profile.ts";
 import { FitAnalysis } from "./schema.ts";
 import { loadSite, SITE_HEADERS } from "./site.ts";
 
-export type AnalyzeFn = (post: string, opts: { candidate: CandidateFile; effort: Effort; draftAnyway: boolean }) => Promise<AnalysisResult>;
+export type AnalyzeFn = (post: string, opts: { candidate: CandidateFile; effort: Effort; draftAnyway: boolean; ask: boolean }) => Promise<AnalysisResult>;
+
+export type CompareFn = (posts: string[], opts: { candidate: CandidateFile; effort: Effort }) => Promise<Compared[]>;
+
+export type ReadLinkFn = (url: string, opts: { maxChars: number }) => Promise<LinkedPost>;
 
 export type ReadCvFn = (file: CvFile) => Promise<Imported>;
 
 export interface ApiOptions {
   analyze: AnalyzeFn;
+  /** Ranks several posts (compare.compare). */
+  compare: CompareFn;
+  /** Downloads a job post (link.readLink). */
+  readLink: ReadLinkFn;
   /** Turns an uploaded CV into a profile (cv.read). */
   readCv: ReadCvFn;
   /** The server's own candidate, used when a request doesn't bring one. */
@@ -60,7 +74,9 @@ export interface ApiOptions {
   importsPerDay?: number;
   /** Requests per client per hour that don't reach Claude (PDFs, uploads). 0 turns it off. Default 120. */
   freePerClientPerHour?: number;
-  /** Largest JSON or text body in bytes. Default 256 KB. */
+  /** Links read per client per hour. Its own limit, so the server isn't useful as a proxy. 0 turns it off. Default 30. */
+  linksPerClientPerHour?: number;
+  /** Largest JSON or text body in bytes. Default 512 KB. */
   maxBodyBytes?: number;
   /** Largest CV upload in bytes. Default 5 MB. */
   maxUploadBytes?: number;
@@ -93,6 +109,14 @@ const MAX_NOT_IN_PROFILE = 200;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
+/** Posts in one comparison. */
+export const MAX_COMPARED = 5;
+/**
+ * What a comparison takes from the limits, whatever the number of posts. Judging five posts
+ * without drafts costs about as much as two full analyses, so the daily limit keeps its meaning.
+ */
+export const COMPARE_COST = 2;
+
 /** Fixed-window counters: simple, in memory, enough for one small instance. */
 class Limiter {
   private windows = new Map<string, { start: number; count: number }>();
@@ -105,8 +129,8 @@ class Limiter {
     this.now = now;
   }
 
-  /** Counts one request; returns seconds to wait when over the limit, else 0. */
-  take(key: string): number {
+  /** Counts a request that costs `n`; returns seconds to wait when it doesn't fit in the limit, else 0. */
+  take(key: string, n = 1): number {
     if (this.limit <= 0) return 0;
     const t = this.now();
     let w = this.windows.get(key);
@@ -115,8 +139,8 @@ class Limiter {
       this.windows.set(key, w);
       if (this.windows.size > 10_000) this.prune(t);
     }
-    if (w.count >= this.limit) return Math.ceil((w.start + this.windowMs - t) / 1000);
-    w.count++;
+    if (w.count + n > this.limit) return Math.ceil((w.start + this.windowMs - t) / 1000);
+    w.count += n;
     return 0;
   }
 
@@ -128,9 +152,9 @@ class Limiter {
   }
 
   /** Gives back a request that failed before reaching Claude. */
-  refund(key: string) {
+  refund(key: string, n = 1) {
     const w = this.windows.get(key);
-    if (w && w.count > 0) w.count--;
+    if (w) w.count = Math.max(0, w.count - n);
   }
 
   private prune(t: number) {
@@ -160,7 +184,7 @@ export function createApi(o: ApiOptions): Server {
   const now = o.now ?? Date.now;
   const log = o.log ?? ((line: string) => console.log(line));
   const origins = o.allowedOrigins ?? [];
-  const maxBody = o.maxBodyBytes ?? 256 * 1024;
+  const maxBody = o.maxBodyBytes ?? 512 * 1024;
   const maxUpload = o.maxUploadBytes ?? 5 * 1024 * 1024;
   const maxPost = o.maxPostChars ?? 20_000;
   const maxProfile = o.maxProfileChars ?? 40_000;
@@ -169,6 +193,7 @@ export function createApi(o: ApiOptions): Server {
   const perDay = new Limiter(o.perDay ?? 10, DAY, now);
   const importsPerDay = new Limiter(o.importsPerDay ?? 10, DAY, now);
   const free = new Limiter(o.freePerClientPerHour ?? 120, HOUR, now);
+  const links = new Limiter(o.linksPerClientPerHour ?? 30, HOUR, now);
   const site = loadSite();
 
   function clientOf(req: IncomingMessage): string {
@@ -209,17 +234,17 @@ export function createApi(o: ApiOptions): Server {
     if (wait) throw new HttpError(429, "too many requests from this client, try again later", { "Retry-After": String(wait) });
   }
 
-  /** Counts one Claude call against the client's limit and a daily one. Returns a function that gives it back. */
-  function takePaid(req: IncomingMessage, day: Limiter, usedUp: string): () => void {
+  /** Counts work that reaches Claude (`n` analyses' worth) against the client's limit and a daily one. Returns a function that gives it back. */
+  function takePaid(req: IncomingMessage, day: Limiter, usedUp: string, n = 1): () => void {
     const client = clientOf(req);
-    const wait = perClient.take(client);
+    const wait = perClient.take(client, n);
     if (wait) throw new HttpError(429, "too many requests from this client, try again later", { "Retry-After": String(wait) });
-    const waitDay = day.take("all");
+    const waitDay = day.take("all", n);
     if (waitDay) {
-      perClient.refund(client);
+      perClient.refund(client, n);
       throw new HttpError(429, usedUp, { "Retry-After": String(waitDay) });
     }
-    return () => { perClient.refund(client); day.refund("all"); };
+    return () => { perClient.refund(client, n); day.refund("all", n); };
   }
 
   function parseObject(raw: Buffer): Record<string, unknown> {
@@ -233,9 +258,20 @@ export function createApi(o: ApiOptions): Server {
     return data as Record<string, unknown>;
   }
 
-  function draftAnywayOf(data: Record<string, unknown>): boolean {
-    const v = data.draft_anyway ?? false;
-    if (typeof v !== "boolean") throw new HttpError(400, "'draft_anyway' must be true or false");
+  function flag(data: Record<string, unknown>, name: "draft_anyway" | "ask"): boolean {
+    const v = data[name] ?? false;
+    if (typeof v !== "boolean") throw new HttpError(400, `'${name}' must be true or false`);
+    return v;
+  }
+
+  function effortOf(v: unknown): Effort {
+    if (typeof v !== "string" || !efforts.includes(v as Effort)) throw new HttpError(400, `'effort' must be one of: ${efforts.join(", ")}`);
+    return v as Effort;
+  }
+
+  function postOf(v: unknown, name: string): string {
+    if (typeof v !== "string" || !v.trim()) throw new HttpError(400, `${name} must be the job post text`);
+    if (v.length > maxPost) throw new HttpError(413, `post too long (max ${maxPost} characters)`);
     return v;
   }
 
@@ -283,19 +319,16 @@ export function createApi(o: ApiOptions): Server {
     if (type !== "application/json" && type !== "text/plain")
       throw new HttpError(415, "send application/json {\"post\": \"...\"} or the post as text/plain");
     const raw = await readBody(req, maxBody);
-    const data = type === "application/json" ? parseObject(raw) : { post: raw.toString("utf8") };
-    const { post, effort = "high" } = data as { post?: unknown; effort?: unknown };
-    if (typeof post !== "string" || !post.trim()) throw new HttpError(400, "'post' must be the job post text");
-    if (post.length > maxPost) throw new HttpError(413, `post too long (max ${maxPost} characters)`);
-    if (typeof effort !== "string" || !efforts.includes(effort as Effort))
-      throw new HttpError(400, `'effort' must be one of: ${efforts.join(", ")}`);
-    const candidate = visitorCandidate((data as { candidate?: unknown }).candidate) ?? o.candidate;
-
-    const draftAnyway = draftAnywayOf(data);
+    const data: Record<string, unknown> = type === "application/json" ? parseObject(raw) : { post: raw.toString("utf8") };
+    const post = postOf(data.post, "'post'");
+    const effort = effortOf(data.effort ?? "high");
+    const candidate = visitorCandidate(data.candidate) ?? o.candidate;
+    const draftAnyway = flag(data, "draft_anyway");
+    const ask = flag(data, "ask");
     const refund = takePaid(req, perDay, "the daily limit of this demo is used up, try again tomorrow");
     let r: AnalysisResult;
     try {
-      r = await o.analyze(post, { candidate, effort: effort as Effort, draftAnyway });
+      r = await o.analyze(post, { candidate, effort, draftAnyway, ask });
     } catch (e) {
       if (e instanceof Anthropic.APIError && e.status) refund(); // an error status is never billed
       throw e;
@@ -304,10 +337,48 @@ export function createApi(o: ApiOptions): Server {
       analysis: r.analysis,
       issues: r.issues,
       ok: r.ok,
+      questions: r.questions,
       // The draft in cv-generator format, ready for print_offer.py; only when every check held.
       offer: r.ok && r.analysis.draft ? toOffer(r.analysis) : null,
       model: r.model,
       usage: { input_tokens: r.inputTokens, output_tokens: r.outputTokens },
+    });
+  }
+
+  async function postRoute(req: IncomingMessage, res: ServerResponse) {
+    authorize(req);
+    if (contentType(req) !== "application/json") throw new HttpError(415, "send application/json {\"url\": \"https://...\"}");
+    const { url } = parseObject(await readBody(req, maxBody));
+    if (typeof url !== "string" || !url.trim() || url.length > 2000) throw new HttpError(400, "'url' must be the link to a job post");
+    const wait = links.take(clientOf(req));
+    if (wait) throw new HttpError(429, "too many links from this client: paste the text, or try again later", { "Retry-After": String(wait) });
+    send(res, 200, await o.readLink(url.trim(), { maxChars: maxPost }));
+  }
+
+  async function compareRoute(req: IncomingMessage, res: ServerResponse) {
+    authorize(req);
+    if (contentType(req) !== "application/json") throw new HttpError(415, "send application/json {\"posts\": [\"...\", \"...\"]}");
+    const data = parseObject(await readBody(req, maxBody));
+    if (!Array.isArray(data.posts) || data.posts.length < 2 || data.posts.length > MAX_COMPARED)
+      throw new HttpError(400, `'posts' must be a list of 2 to ${MAX_COMPARED} job posts`);
+    const posts = data.posts.map((p, i) => postOf(p, `'posts[${i}]'`));
+    const effort = effortOf(data.effort ?? "medium");
+    const candidate = visitorCandidate(data.candidate) ?? o.candidate;
+    const refund = takePaid(req, perDay, `a comparison uses ${COMPARE_COST} of the day's analyses and there aren't enough left, try again tomorrow`, COMPARE_COST);
+    const ranked = await o.compare(posts, { candidate, effort });
+    if (ranked.every((r) => !r.result)) {
+      if (ranked.every((r) => r.error instanceof Anthropic.APIError && r.error.status)) refund(); // nothing was billed
+      throw ranked[0].error;
+    }
+    const done = ranked.flatMap((r) => r.result ?? []);
+    for (const r of ranked) if (!r.result) log(`compare: one post failed: ${(r.error as Error)?.name ?? typeof r.error}`);
+    send(res, 200, {
+      // Best fit first. "index" is the post's position in the request.
+      ranking: ranked.map(({ index, result, error }) => result
+        ? { index, analysis: result.analysis, issues: result.issues }
+        : { index, analysis: null, issues: [], error: error instanceof Refused ? "Claude declined to read this post" : "this post couldn't be checked, try it again on its own" }),
+      model: done[0].model,
+      usage: { input_tokens: done.reduce((n, r) => n + r.inputTokens, 0), output_tokens: done.reduce((n, r) => n + r.outputTokens, 0) },
     });
   }
 
@@ -323,7 +394,7 @@ export function createApi(o: ApiOptions): Server {
     if (!parsed.success) throw new HttpError(400, "'analysis' must be the analysis that /analyze returned");
     const visitor = visitorCandidate(data.candidate);
     // The checks run again here, so no PDF leaves with a claim they would have stopped.
-    if (!parsed.data.draft || check(parsed.data, visitor ?? o.candidate, { draftAnyway: draftAnywayOf(data) }).length)
+    if (!parsed.data.draft || check(parsed.data, visitor ?? o.candidate, { draftAnyway: flag(data, "draft_anyway") }).length)
       throw new HttpError(422, "there is no draft that passed every check, so there is nothing to print");
 
     // The server's own candidate is a real person: anyone can print this, so leave their contact details out.
@@ -365,17 +436,20 @@ export function createApi(o: ApiOptions): Server {
         model: MODEL,
         token_required: Boolean(o.token),
         limits: { post_chars: maxPost, upload_bytes: maxUpload },
+        compare: { max_posts: MAX_COMPARED, cost: COMPARE_COST },
         analyses: { per_day: o.perDay ?? 10, left_today: perDay.left("all") },
         endpoints: {
           "GET /": "the web page",
           "POST /profile": { body: "a CV: PDF, .docx, text or LinkedIn export ZIP" },
-          "POST /analyze": { body: { post: "job post text", effort: efforts.join(" | "), candidate: "optional, the candidate from /profile", draft_anyway: "optional, true to get drafts when a hard filter fails" } },
+          "POST /analyze": { body: { post: "job post text", effort: efforts.join(" | "), candidate: "optional, the candidate from /profile", draft_anyway: "optional, true to get drafts when a hard filter fails", ask: "optional, true to get questions about what the CV doesn't say" } },
+          "POST /post": { body: { url: "link to a job post; returns its text" } },
+          "POST /compare": { body: { posts: `2 to ${MAX_COMPARED} job posts`, effort: "as in /analyze, default medium", candidate: "optional" } },
           "POST /pdf": { body: { kind: "cv | letter", analysis: "from /analyze", candidate: "optional", date: "optional, YYYY-MM-DD", draft_anyway: "as sent to /analyze" } },
           "GET /health": {},
         },
         source: "https://github.com/JulianRasmussenArg/JobSerachingEng/tree/main/agent",
       });
-    const post = { "/profile": profileRoute, "/analyze": analyzeRoute, "/pdf": pdfRoute }[path];
+    const post = { "/profile": profileRoute, "/analyze": analyzeRoute, "/post": postRoute, "/compare": compareRoute, "/pdf": pdfRoute }[path];
     if (post) {
       if (req.method !== "POST") throw new HttpError(405, "use POST", { Allow: "POST, OPTIONS" });
       return post(req, res);
@@ -388,6 +462,7 @@ export function createApi(o: ApiOptions): Server {
     handle(req, res)
       .catch((e: unknown) => {
         if (e instanceof HttpError) return send(res, e.status, { error: e.message }, e.headers);
+        if (e instanceof LinkError) return send(res, 422, { error: e.message });
         if (e instanceof CvError) return send(res, 422, { error: e.message });
         if (e instanceof Refused) return send(res, 422, { error: "Claude declined to read this text", detail: e.message });
         if (e instanceof Incomplete) return send(res, 502, { error: "Claude's answer was incomplete, try again" });

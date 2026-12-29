@@ -3,17 +3,19 @@
  * and downloads the PDFs. The model's text and the post are only ever inserted as text nodes.
  */
 import type { CandidateFile } from "../src/profile.ts";
-import type { FitAnalysis } from "../src/schema.ts";
-import { emptyForm, missing, newJobKey, toCandidate, toForm, WORK_MODELS, type ProfileForm } from "./form.ts";
+import type { FitAnalysis, Question, Screening } from "../src/schema.ts";
+import { applyAnswers, emptyForm, isLink, missing, newJobKey, toCandidate, toForm, WORK_MODELS, type ProfileForm } from "./form.ts";
 
 interface Info {
   candidate: string;
   roles: Record<string, string>;
   token_required: boolean;
   limits: { post_chars: number; upload_bytes: number };
+  compare: { max_posts: number; cost: number };
   analyses: { per_day: number; left_today: number | null };
 }
-interface Answer { analysis: FitAnalysis; issues: string[]; ok: boolean }
+interface Answer { analysis: FitAnalysis; issues: string[]; ok: boolean; questions?: Question[] }
+interface Ranked { index: number; analysis: Screening | null; issues: string[]; error?: string }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -30,11 +32,15 @@ const list = (items: Child[]) => h("ul", {}, ...items.map((i) => h("li", {}, i))
 
 const STORE = "jobagent";
 let form: ProfileForm | null = null;
-let info: Info = { candidate: "Sample candidate", roles: {}, token_required: false, limits: { post_chars: 20_000, upload_bytes: 5 * 1024 * 1024 }, analyses: { per_day: 0, left_today: null } };
+let info: Info = { candidate: "Sample candidate", roles: {}, token_required: false, limits: { post_chars: 20_000, upload_bytes: 5 * 1024 * 1024 }, compare: { max_posts: 5, cost: 2 }, analyses: { per_day: 0, left_today: null } };
+/** One text per box: a job post, or a link to one. */
+let posts: string[] = [""];
+/** Slow tasks running now. The main button stays off until they end. */
+let working = 0;
 
 function remember() {
   try {
-    sessionStorage.setItem(STORE, JSON.stringify({ form, post: $<HTMLTextAreaElement>("post").value }));
+    sessionStorage.setItem(STORE, JSON.stringify({ form, posts }));
   } catch { /* storage is off or full: the page still works */ }
 }
 
@@ -42,7 +48,7 @@ function restore() {
   try {
     const saved = JSON.parse(sessionStorage.getItem(STORE) ?? "null");
     if (!saved) return;
-    $<HTMLTextAreaElement>("post").value = saved.post ?? "";
+    if (Array.isArray(saved.posts) && saved.posts.length) posts = saved.posts.map(String);
     if (saved.form) showForm({ ...emptyForm(), ...saved.form });
   } catch { /* unreadable: start clean */ }
 }
@@ -67,6 +73,8 @@ async function call(path: string, body: BodyInit, type: string): Promise<Respons
 async function busy(status: HTMLElement, buttons: HTMLButtonElement[], message: string, task: () => Promise<string>) {
   status.classList.remove("error");
   buttons.forEach((b) => (b.disabled = true));
+  working++;
+  updateGo();
   // Screen readers hear the message once; the counter is only visual.
   const seconds = h("span", { ariaHidden: "true" });
   status.replaceChildren(message, seconds);
@@ -80,6 +88,8 @@ async function busy(status: HTMLElement, buttons: HTMLButtonElement[], message: 
   } finally {
     clearInterval(timer);
     buttons.forEach((b) => (b.disabled = false));
+    working--;
+    updateGo();
   }
 }
 
@@ -194,6 +204,62 @@ function clearCv() {
   $("file").focus();
 }
 
+// ---------- the job posts ----------
+
+const boxOf = (i: number) => $<HTMLTextAreaElement>(`post-${i}`);
+
+function drawPosts() {
+  $("posts").replaceChildren(...posts.map((text, i) => {
+    const several = posts.length > 1;
+    const box = h("textarea", { id: `post-${i}`, rows: several ? 6 : 14, value: text, placeholder: "https://…  or the title, company, location, responsibilities and requirements" });
+    const status = h("p", { className: "status", id: `post-status-${i}` });
+    status.setAttribute("role", "status");
+    box.addEventListener("input", () => { posts[i] = box.value; status.textContent = ""; status.classList.remove("error"); remember(); updateGo(); });
+    // Read a pasted link right away, so the person can look at the text before spending a live check.
+    box.addEventListener("paste", () => setTimeout(() => { if (isLink(box.value)) void readPost(i); }));
+    return h("div", { className: "slot" },
+      h("div", { className: "slot-head" },
+        h("label", { htmlFor: box.id }, several ? `Post ${i + 1}` : "Link or full description"),
+        several && h("button", { type: "button", className: "link", ariaLabel: `Remove post ${i + 1}`, onclick: () => { posts.splice(i, 1); drawPosts(); remember(); } }, "Remove")),
+      box, status);
+  }));
+  updateGo();
+}
+
+/** Replaces a link with the text of its post. Returns where the text came from, or null if it couldn't be read. */
+async function readPost(i: number): Promise<"job" | "page" | null> {
+  const box = boxOf(i), status = $(`post-status-${i}`), url = box.value.trim();
+  let source: "job" | "page" | null = null;
+  const moving = [...document.querySelectorAll<HTMLButtonElement>("#posts button"), $<HTMLButtonElement>("add-post")];
+  box.readOnly = true;
+  await busy(status, moving, "Reading the link.", async () => {
+    const r = await (await call("/post", JSON.stringify({ url }), "application/json")).json();
+    box.value = posts[i] = r.text;
+    source = r.source;
+    remember();
+    return (r.source === "job" ? "Read from the link." : "Read from the link. This is all the text of the page, so check that the job post is there and delete what isn't part of it.")
+      + (r.truncated ? " The page was too long and the end was left out." : "");
+  });
+  box.readOnly = false;
+  return source;
+}
+
+/** The main button and the note under it follow the number of posts and the checks left today. */
+function updateGo() {
+  const n = posts.filter((p) => p.trim()).length;
+  const { left_today: left, per_day } = info.analyses;
+  const cost = n > 1 ? info.compare.cost : 1;
+  const go = $<HTMLButtonElement>("go");
+  go.textContent = n > 1 ? `Compare ${n} posts` : "Check the fit";
+  go.disabled = working > 0 || (left !== null && left < cost);
+  $<HTMLButtonElement>("add-post").hidden = posts.length >= info.compare.max_posts;
+  $("quota").textContent = left === null ? ""
+    : left === 0 ? "Today's live checks are used up. This demo runs on a small budget, so come back tomorrow, or open a saved example below."
+    : `This demo runs on a small budget: ${left} of ${per_day} live checks left today, for all visitors.`
+      + (n > 1 ? left < cost ? ` A comparison uses ${cost}, so leave only one post.` : ` This comparison uses ${cost}.` : "");
+  updateCosts();
+}
+
 // ---------- the answer ----------
 
 const FIT = { yes: "Good fit", partial: "Partial fit", no: "Not a fit" } as const;
@@ -205,12 +271,14 @@ interface Asked {
   saved: boolean;
   /** The person asked for the drafts of a job that something rules out. */
   anyway?: boolean;
+  /** Topics the agent already asked about for this post, so it doesn't ask twice. */
+  asked?: string[];
 }
 
 /** Sends a post to the agent and shows the answer. */
 async function analyze(asked: Asked) {
   const { post, candidate, anyway } = asked;
-  const r = await call("/analyze", JSON.stringify({ post, effort: "medium", ...(candidate ? { candidate } : {}), ...(anyway ? { draft_anyway: true } : {}) }), "application/json");
+  const r = await call("/analyze", JSON.stringify({ post, effort: "medium", ask: true, ...(candidate ? { candidate } : {}), ...(anyway ? { draft_anyway: true } : {}) }), "application/json");
   showAnswer(await r.json(), asked);
 }
 
@@ -218,7 +286,7 @@ async function analyze(asked: Asked) {
 function noDraft(asked: Asked) {
   const status = h("p", { className: "status" });
   status.setAttribute("role", "status");
-  const b = h("button", { type: "button", className: "quiet", id: "anyway" }, "Write them anyway");
+  const b = h("button", { type: "button", className: "quiet paid" }, "Write them anyway");
   b.addEventListener("click", () => void busy(status, [b, $<HTMLButtonElement>("go")], "Writing the CV and the letter. This can take a minute.", async () => {
     await analyze({ ...asked, anyway: true });
     return "";
@@ -226,20 +294,98 @@ function noDraft(asked: Asked) {
   return h("div", { className: "note bad", id: "no-draft" }, h("b", {}, "The CV and cover letter weren't written, because this job isn't a fit."),
     h("p", {}, "If a reason above is wrong, correct your country, the kind of job you would take or your technologies under “Your CV”, and check the fit again."),
     !asked.saved && h("p", {}, "You can still ask for them. They won't hide what is missing: the letter names what rules the job out."),
-    !asked.saved && h("div", { className: "row" }, b, h("span", { id: "anyway-cost" })),
+    !asked.saved && h("div", { className: "row" }, b, h("span", { className: "cost" })),
     !asked.saved && status);
 }
 
-/** Keeps the button in step with the live checks left. */
-function updateAnyway() {
-  const b = document.getElementById("anyway") as HTMLButtonElement | null;
-  if (!b) return;
+/** Keeps every other button that uses a live check in step with the ones left. */
+function updateCosts() {
   const left = info.analyses.left_today;
-  b.disabled = left === 0;
-  $("anyway-cost").textContent = left === null ? "" : left === 0 ? "Today's live checks are used up. Come back tomorrow." : `Uses one of the ${left} live checks left today.`;
+  for (const b of document.querySelectorAll<HTMLButtonElement>("button.paid")) b.disabled = working > 0 || left === 0;
+  for (const note of document.querySelectorAll(".cost"))
+    note.textContent = left === null ? "" : left === 0 ? "Today's live checks are used up. Come back tomorrow." : `Uses one of the ${left} live check${left === 1 ? "" : "s"} left today.`;
 }
 
-function showAnswer({ analysis: a, issues, ok }: Answer, asked: Asked) {
+/** What the agent wants to know. The answers go into the profile, and the post is checked again with them. */
+function questionsBox(questions: Question[], asked: Asked) {
+  const intro = h("h3", {}, questions.length === 1 ? "The agent has a question" : `The agent has ${questions.length} questions`);
+  if (!asked.candidate)
+    return h("section", { className: "ask" }, intro, list(questions.map((q) => h("span", {}, q.question, h("div", { className: "hint" }, q.why)))),
+      h("p", { className: "hint" }, "This is the sample candidate, so nobody can answer. With your own CV you can, and the agent checks the post again with your answers."));
+  const jobs = asked.candidate.profile.jobs;
+  const fields = questions.map((q, i) => {
+    const text = h("textarea", { id: `q${i}`, rows: 2 });
+    text.setAttribute("aria-label", "Your answer");
+    const where = h("select", { id: `q${i}-where` }, ...jobs.map((j) => h("option", { value: j.key }, j.title)), h("option", { value: "" }, "Not in a job (a course, my own project)"));
+    const never = h("input", { type: "checkbox", id: `q${i}-never` });
+    const details = h("div", {}, text, h("label", { htmlFor: where.id }, "Where was this?"), where);
+    never.addEventListener("change", () => (details.hidden = never.checked));
+    return { q, text, where, never, el: h("fieldset", {}, h("legend", {}, q.question), h("p", { className: "hint" }, q.why),
+      details, h("label", { className: "check", htmlFor: never.id }, never, `I have never done this (${q.topic})`)) };
+  });
+  const status = h("p", { className: "status" });
+  status.setAttribute("role", "status");
+  const b = h("button", { type: "button", className: "paid" }, "Check again with my answers");
+  b.addEventListener("click", () => {
+    if (!form) return fail(status, "Your CV is no longer loaded. Add it again first.");
+    const answers = fields.map(({ q, text, where, never }) => ({ topic: q.topic, text: text.value, where: where.value, never: never.checked }));
+    if (!applyAnswers(form, answers)) return fail(status, "Answer at least one question first.");
+    showForm(form); // the answers are now part of the profile, where they can be edited
+    const again = { ...asked, candidate: toCandidate(form), asked: [...(asked.asked ?? []), ...questions.map((q) => q.topic.toLowerCase())] };
+    void busy(status, [], "Checking the post again with your answers. This can take a minute.", async () => {
+      await analyze(again);
+      return "";
+    }).then(loadInfo);
+  });
+  return h("section", { className: "ask" }, intro,
+    h("p", {}, "Your CV doesn't say, so the answer below counts these as missing. Answer the ones you can. Your answers are added to “Your CV”, for this post and the next ones."),
+    ...fields.map((f) => f.el), h("div", { className: "row" }, b, h("span", { className: "cost" })), status);
+}
+
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** Shows posts in order of fit. `open` gets the full answer for one of them. */
+function showComparison(ranking: Ranked[], note: string, action: (a: Screening) => string, uses: boolean, open: (r: Ranked, status: HTMLElement) => void) {
+  const box = $("comparison");
+  const row = (r: Ranked, i: number) => {
+    const a = r.analysis;
+    if (!a) return h("li", {}, h("span", { className: "place" }, "–"), h("div", {}, h("h3", {}, `Post ${r.index + 1}`), h("p", {}, `${r.error![0].toUpperCase()}${r.error!.slice(1)}.`)));
+    const status = h("p", { className: "status" });
+    status.setAttribute("role", "status");
+    const label = action(a);
+    const must = a.gaps.filter((g) => g.mandatory);
+    return h("li", {}, h("span", { className: "place" }, String(i + 1)), h("div", {},
+      h("h3", {}, [a.role, a.company].filter(Boolean).join(", ") || `Post ${r.index + 1}`),
+      h("p", {}, h("span", { className: `pill ${a.fit}` }, h("strong", {}, FIT[a.fit])), " ",
+        `${count(a.matches.length, "requirement")} met, ${count(must.length, "must-have")} missing, ${count(a.gaps.length - must.length, "other gap")}`),
+      h("p", {}, a.reason),
+      h("p", { className: "hint" }, [`Post ${r.index + 1}`, a.location, a.salary].filter(Boolean).join(" · ")),
+      a.hard_filters_failed.length > 0 && h("div", {}, h("b", {}, "What rules it out"), list(a.hard_filters_failed)),
+      a.gaps.length > 0 && h("details", {}, h("summary", {}, "What is missing"), list(a.gaps.map((g) => h("span", {}, h("b", {}, g.requirement), `: ${g.note}`)))),
+      r.issues.length > 0 && h("div", { className: "note bad" }, h("b", {}, "This one didn't pass every check, so read it with care."), list(r.issues)),
+      h("div", { className: "row" }, h("button", { type: "button", className: uses ? "quiet paid" : "quiet", ariaLabel: `${label}: ${a.role}, ${a.company}`, onclick: () => open(r, status) }, label),
+        uses && h("span", { className: "cost" })),
+      status));
+  };
+  const judged = ranking.filter((r) => r.analysis);
+  const best = judged[0]?.analysis;
+  box.replaceChildren(
+    h("h2", { id: "comparison-h" }, best && best.fit !== "no" ? `Best fit: ${[best.role, best.company].filter(Boolean).join(", ")}` : "None of these is a fit"),
+    h("p", { className: "hint" }, `${note} Ordered by verdict, then by must-haves missing, then by how many requirements are met.`),
+    h("ol", { className: "ranking" }, ...ranking.map(row)));
+  box.hidden = false;
+  $("result").hidden = true;
+  updateCosts();
+  reveal(box);
+}
+
+function reveal(box: HTMLElement) {
+  box.focus({ preventScroll: true });
+  box.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+
+function showAnswer({ analysis: a, issues, ok, questions = [] }: Answer, asked: Asked) {
+  const open = questions.filter((q) => !asked.asked?.includes(q.topic.toLowerCase()));
   const { candidate, saved, anyway } = asked;
   const title = (key: string) => key === "skills" ? "Skills list" : (candidate ? candidate.profile.jobs.find((j) => j.key === key)?.title : info.roles[key]) ?? key;
   const req = (cls: string, tag: string, name: string, detail: string, from = "") => h("li", {},
@@ -277,6 +423,7 @@ function showAnswer({ analysis: a, issues, ok }: Answer, asked: Asked) {
     saved && h("p", { className: "hint" }, "Saved example with a fictional company and candidate. It wasn't generated just now."),
     saved && h("details", {}, h("summary", {}, "Read the job post"), h("div", { className: "paper post" }, asked.post)),
     h("div", { className: `verdict ${a.fit}` }, h("strong", {}, FIT[a.fit]), h("p", {}, a.reason)),
+    open.length > 0 && questionsBox(open, asked),
     h("p", { className: "hint" }, [a.location, a.salary].filter(Boolean).join(" · ")),
     d && a.fit === "no" && h("p", {}, "You asked for the CV and cover letter anyway. The letter names what rules the job out."),
     d && h("p", {}, h("a", { href: "#drafts" }, "Go to the CV and cover letter")),
@@ -306,9 +453,8 @@ function showAnswer({ analysis: a, issues, ok }: Answer, asked: Asked) {
   ];
   box.replaceChildren(...parts.filter((x) => x instanceof Node));
   box.hidden = false;
-  updateAnyway();
-  box.focus({ preventScroll: true });
-  box.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  updateCosts();
+  reveal(box);
 }
 
 // ---------- wiring ----------
@@ -317,7 +463,6 @@ const mine = () => document.querySelector<HTMLInputElement>("input[name=who]:che
 
 function go() {
   const status = $("status");
-  const post = $<HTMLTextAreaElement>("post").value.trim();
   let candidate: CandidateFile | null = null;
   if (mine()) {
     if (!form) return fail(status, "Add your CV first, or switch to the sample candidate.");
@@ -329,19 +474,47 @@ function go() {
     }
     candidate = toCandidate(form);
   }
-  if (!post) {
-    $("post").focus();
-    return fail(status, "Paste a job post first.");
+  const filled = posts.flatMap((p, i) => (p.trim() ? [i] : []));
+  if (!filled.length) {
+    boxOf(0).focus();
+    return fail(status, "Add a job post first.");
   }
-  if (post.length > info.limits.post_chars) return fail(status, `The post is too long (max ${info.limits.post_chars.toLocaleString("en")} characters).`);
-  void busy(status, [$<HTMLButtonElement>("go")], "Checking the post against the CV. This usually takes a minute or two.", async () => {
-    await analyze({ post, candidate, saved: false });
+  void busy(status, [], filled.length > 1 ? "Checking each post against the CV. This usually takes a minute." : "Checking the post against the CV. This usually takes a minute or two.", async () => {
+    for (const i of filled.filter((i) => isLink(posts[i]))) {
+      const source = await readPost(i);
+      const which = filled.length > 1 ? `post ${i + 1}` : "the post";
+      if (!source) throw new Error(`The link of ${which} couldn't be read. Nothing was used up.`);
+      if (source === "page") throw new Error(`Check the text of ${which} first, then try again. Nothing was used up.`);
+    }
+    const max = info.limits.post_chars;
+    const texts = filled.map((i) => posts[i].trim());
+    const long = texts.findIndex((t) => t.length > max);
+    if (long >= 0) throw new Error(`Post ${filled[long] + 1} is too long (max ${max.toLocaleString("en")} characters).`);
+    if (texts.length === 1) {
+      $("comparison").hidden = true;
+      await analyze({ post: texts[0], candidate, saved: false });
+    } else {
+      const { ranking } = await (await call("/compare", JSON.stringify({ posts: texts, effort: "medium", ...(candidate ? { candidate } : {}) }), "application/json")).json();
+      showComparison(ranking.map((r: Ranked) => ({ ...r, index: filled[r.index] })), "Each post was checked on its own.", (a) => (a.fit === "no" ? "Write the CV and letter anyway" : "Write the CV and letter"), true, (r, rowStatus) => {
+        void busy(rowStatus, [], "Writing the CV and the letter. This can take a minute.", async () => {
+          // The CV may have changed since the comparison, for example with answers to a question.
+          await analyze({ post: texts[filled.indexOf(r.index)], candidate: candidate && form ? toCandidate(form) : candidate, saved: false,
+            anyway: r.analysis!.fit === "no" }); // they saw what rules it out, so one check is enough
+          return "Done. The answer is below.";
+        }).then(loadInfo);
+      });
+    }
     return "Done. The answer is below.";
   }).then(loadInfo);
 }
 
 $("go").addEventListener("click", go);
-$("post").addEventListener("input", remember);
+$("add-post").addEventListener("click", () => {
+  posts.push("");
+  drawPosts();
+  boxOf(posts.length - 1).focus();
+  remember();
+});
 $<HTMLInputElement>("file").addEventListener("change", (e) => {
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -363,16 +536,28 @@ drop.addEventListener("drop", (e) => {
 
 const switchWho = () => { $("mine").hidden = !mine(); $("sample").hidden = mine(); };
 for (const r of document.querySelectorAll("input[name=who]")) r.addEventListener("change", switchWho);
+async function openExample(name: string) {
+  const r = await fetch(`/examples/${name}.json`).catch(() => null);
+  if (!r?.ok) return fail($("ex-status"), "The example can't be loaded. Try again.");
+  const { post, candidate, analysis } = await r.json();
+  $("ex-status").textContent = "";
+  showAnswer({ analysis, issues: [], ok: true }, { post, candidate, saved: true });
+}
 for (const b of document.querySelectorAll<HTMLButtonElement>("[data-example]"))
-  b.addEventListener("click", async () => {
-    const r = await fetch(`/examples/${b.dataset.example}.json`).catch(() => null);
-    if (!r?.ok) return fail($("ex-status"), "The example can't be loaded. Try again.");
-    const { post, candidate, analysis } = await r.json();
-    $("ex-status").textContent = "";
-    showAnswer({ analysis, issues: [], ok: true }, { post, candidate, saved: true });
+  b.addEventListener("click", () => {
+    $("comparison").hidden = true;
+    void openExample(b.dataset.example!);
   });
+$("ex-compare").addEventListener("click", async () => {
+  const r = await fetch("/examples/compare.json").catch(() => null);
+  if (!r?.ok) return fail($("ex-status"), "The example can't be loaded. Try again.");
+  const { ranking }: { ranking: (Ranked & { name: string })[] } = await r.json();
+  $("ex-status").textContent = "";
+  showComparison(ranking, "Saved example with fictional companies and a fictional candidate.", () => "Open this one", false, (x) => void openExample((x as Ranked & { name: string }).name));
+});
 
 restore();
+drawPosts();
 switchWho();
 void loadInfo();
 
@@ -386,11 +571,5 @@ async function loadInfo() {
   $("sample-name").textContent = info.candidate;
   $("sample-note").textContent = `The agent will check the post against the CV of ${info.candidate}, the candidate this server comes with. Nothing to fill in.`;
   $("token-card").hidden = !info.token_required;
-  const { per_day, left_today } = info.analyses;
-  const used = left_today === 0;
-  $<HTMLButtonElement>("go").disabled = used;
-  updateAnyway();
-  $("quota").textContent = left_today === null ? ""
-    : used ? "Today's live checks are used up. This demo runs on a small budget, so come back tomorrow, or open a saved example below."
-    : `This demo runs on a small budget: ${left_today} of ${per_day} live checks left today, for all visitors.`;
+  updateGo();
 }

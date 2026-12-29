@@ -10,7 +10,9 @@ import { stripTypeScriptTypes } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SHARED } from "./paths.ts";
+import { byFit } from "./compare.ts";
 import { load } from "./profile.ts";
+import { FitAnalysis } from "./schema.ts";
 
 export const EXAMPLES = ["01-engineering-manager", "02-solutions-architect", "03-staff-engineer-go"];
 const WEB = resolve(dirname(fileURLToPath(import.meta.url)), "..", "web");
@@ -41,5 +43,11 @@ export function loadSite(): Map<string, Asset> {
       candidate: load(join(SHARED, "candidate.json")),
       analysis: JSON.parse(web(`examples/${name}.json`)),
     }));
+  // The same three answers, ranked by the same code as a live comparison.
+  const saved = EXAMPLES.map((name, index) => {
+    const { draft: _, ...analysis } = FitAnalysis.parse(JSON.parse(web(`examples/${name}.json`)));
+    return { index, name, analysis, issues: [] };
+  });
+  add("/examples/compare.json", "application/json", JSON.stringify({ ranking: saved.sort((a, b) => byFit(a.analysis, b.analysis)) }));
   return site;
 }
