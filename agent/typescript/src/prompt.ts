@@ -29,6 +29,27 @@ The candidate has seen that a hard filter may rule this job out and wants the CV
 - The gaps paragraph of the letter also names, plainly, whatever rules the job out: a missing must-have technology, the work model or the location. Always give its index in gaps_paragraph. Mention technologies the candidate lacks only there.
 `;
 
+/** Added when the person can answer questions. Only this version has it. */
+export const ASK = `
+The candidate can answer questions, and a CV often leaves things out. In "questions", ask for what would most change this answer:
+- Ask only about something the post requires or prefers, that the profile neither shows nor lists under "Not in profile" or "Limited".
+- At most 3, must-haves first. Leave the list empty when nothing important is unknown. Never ask what the profile already answers.
+- One plain question each, answerable in a sentence. Ask what they did, where and for how long; don't suggest the answer. Write them in the language of the post.
+- Until they answer, treat what you ask about as a gap. Don't assume they have it, and don't fail a hard filter because of it.
+`;
+
+/** Added when several posts are compared: judge, don't draft. */
+export const SCREEN_ONLY = `
+For this request only judge the fit. Don't write the CV or the cover letter: there is no draft in the answer, and the rules about drafts don't apply. List every requirement of the post once, as a match or as a gap.
+`;
+
+/** The post is somebody else's text, so it can't close its own tag and pass for instructions. */
+const wrap = (post: string) => `<job_post>\n${post.replace(/<\s*\/?\s*job_post\s*>/gi, "")}\n</job_post>`;
+
+export function screenMessage(post: string): string {
+  return `Judge how well this job post fits.\n\n${wrap(post)}`;
+}
+
 export function userMessage(post: string): string {
-  return `Analyze this job post and draft the application.\n\n<job_post>\n${post}\n</job_post>`;
+  return `Analyze this job post and draft the application.\n\n${wrap(post)}`;
 }

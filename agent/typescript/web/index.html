@@ -12,7 +12,7 @@
 <body>
 <header class="wrap">
   <h1>See how a job fits you, gaps included</h1>
-  <p class="lede">Add your CV and a job post. The agent matches each requirement to your real experience, says plainly what is missing, and drafts a CV and cover letter that claim nothing you haven't done. If something rules the job out, it says why instead.</p>
+  <p class="lede">Add your CV and a job post, or several to see which fits best. The agent matches each requirement to your real experience, says plainly what is missing, and drafts a CV and cover letter that claim nothing you haven't done. If something rules the job out, it says why instead.</p>
 </header>
 
 <main class="wrap">
@@ -57,9 +57,10 @@
     </section>
 
     <section class="card" aria-labelledby="post-h">
-      <h2 id="post-h">The job post</h2>
-      <label for="post">Paste the full description, in any language</label>
-      <textarea id="post" rows="16" placeholder="Title, company, location, responsibilities, requirements"></textarea>
+      <h2 id="post-h">Job posts</h2>
+      <p class="hint">Paste a link or the full description, in any language. LinkedIn and some other sites don't let the agent read their links, so paste the text of those.</p>
+      <div id="posts"></div>
+      <p><button id="add-post" type="button" class="link">Compare with another post</button></p>
       <button id="go" type="button">Check the fit</button>
       <p id="quota" class="hint"></p>
       <p id="status" class="status" role="status"></p>
@@ -73,10 +74,12 @@
       <button type="button" class="quiet" data-example="01-engineering-manager">Engineering manager</button>
       <button type="button" class="quiet" data-example="02-solutions-architect">Solutions architect</button>
       <button type="button" class="quiet" data-example="03-staff-engineer-go">Staff engineer, Go</button>
+      <button type="button" class="quiet" id="ex-compare">Compare the three</button>
     </div>
     <p id="ex-status" class="status" role="status"></p>
   </section>
 
+  <section id="comparison" class="card" aria-labelledby="comparison-h" tabindex="-1" hidden></section>
   <section id="result" class="card" aria-labelledby="result-h" tabindex="-1" hidden></section>
 </main>
 

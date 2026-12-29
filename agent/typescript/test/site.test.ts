@@ -33,3 +33,10 @@ describe("site", () => {
       assert.equal(candidate.profile.name, "Alex Sample");
     });
 });
+
+test("the saved comparison ranks the saved examples, without drafts", () => {
+  const { ranking } = JSON.parse(body("/examples/compare.json"));
+  assert.deepEqual(ranking.map((r: any) => r.name).sort(), EXAMPLES);
+  assert.equal(ranking.at(-1).analysis.fit, "no");
+  assert.ok(ranking.every((r: any) => !("draft" in r.analysis) && site.has(`/examples/${r.name}.json`)));
+});

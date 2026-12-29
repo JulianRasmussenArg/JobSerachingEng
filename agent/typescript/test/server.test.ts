@@ -5,6 +5,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { Incomplete, Refused, type AnalysisResult } from "../src/agent.ts";
 import type { CvFile } from "../src/cv.ts";
 import { CvError } from "../src/cv.ts";
+import { LinkError } from "../src/link.ts";
 import { newCandidate, type CandidateFile } from "../src/profile.ts";
 import { createApi, type ApiOptions } from "../src/server.ts";
 import { GOOD, parse, pdfText, sample } from "./helpers.ts";
@@ -13,7 +14,7 @@ const candidate = sample();
 const POST = "Engineering Manager, remote from anywhere. Node.js, AWS.";
 
 function result(issues: string[] = []): AnalysisResult {
-  return { analysis: parse(GOOD), issues, ok: !issues.length, model: "claude-haiku-5-5", inputTokens: 4100, outputTokens: 2300 };
+  return { analysis: parse(GOOD), issues, ok: !issues.length, questions: [], model: "claude-haiku-5-5", inputTokens: 4100, outputTokens: 2300 };
 }
 
 const servers: { close: () => void }[] = [];
@@ -34,6 +35,8 @@ async function start(opts: Partial<ApiOptions> = {}) {
       anyway.push(o.draftAnyway);
       return result();
     },
+    compare: async () => { throw new Error("not expected"); },
+    readLink: async () => { throw new Error("not expected"); },
     readCv: async (file) => {
       cvs.push(file);
       return { profile: structuredClone(candidate.profile), skills: { Backend: "Node.js" } };
@@ -383,4 +386,96 @@ describe("what is left today", () => {
     assert.equal((await fetch(`${url}/analyze`, json({ post: POST }))).status, 502);
     assert.equal((await left(url)).left_today, 1);
   });
+});
+
+describe("POST /post", () => {
+  test("returns the text of the link, cut to the longest post accepted", async () => {
+    const seen: unknown[] = [];
+    const { url, logs } = await start({ maxPostChars: 500, readLink: async (u, o) => { seen.push([u, o]); return { text: "Dev at Acme", source: "job", truncated: false }; } });
+    const r = await fetch(`${url}/post`, json({ url: " https://jobs.example/SECRET-LINK " }));
+    assert.deepEqual(await r.json(), { text: "Dev at Acme", source: "job", truncated: false });
+    assert.deepEqual(seen, [["https://jobs.example/SECRET-LINK", { maxChars: 500 }]]);
+    assert.ok(!logs.join("\n").includes("SECRET-LINK"));
+  });
+  test("a link that can't be read is 422 with the reason, and uses no analysis", async () => {
+    const { url } = await start({ perDay: 1, readLink: async () => { throw new LinkError("paste the text instead"); } });
+    const r = await fetch(`${url}/post`, json({ url: "https://jobs.example" }));
+    assert.deepEqual([r.status, await r.json()], [422, { error: "paste the text instead" }]);
+    assert.equal((await fetch(`${url}/analyze`, json({ post: POST }))).status, 200);
+  });
+  test("bad input, the token and its own limit", async () => {
+    const readLink = async () => ({ text: "x", source: "page" as const, truncated: false });
+    const { url } = await start({ readLink, linksPerClientPerHour: 1 });
+    const status = async (b: unknown) => (await fetch(`${url}/post`, json(b))).status;
+    assert.equal(await status({}), 400);
+    assert.equal(await status({ url: 5 }), 400);
+    assert.equal(await status({ url: "https://x/" + "a".repeat(2000) }), 400);
+    assert.equal((await fetch(`${url}/post`, { method: "POST", body: "https://x" })).status, 415);
+    assert.equal(await status({ url: "https://x" }), 200);
+    assert.equal(await status({ url: "https://x" }), 429);
+    assert.equal((await fetch(`${(await start({ readLink, token: "t" })).url}/post`, json({ url: "https://x" }))).status, 401);
+  });
+  test("the real reader refuses this server's own network", async () => {
+    const { readLink } = await import("../src/link.ts");
+    const { url } = await start({ readLink });
+    const r = await fetch(`${url}/post`, json({ url: `${url}/health` }));
+    assert.equal(r.status, 422);
+    assert.match((await r.json()).error, /can't be reached/);
+  });
+});
+
+describe("POST /compare", () => {
+  const { draft: _, ...analysis } = parse(GOOD);
+  const done = (index: number) => ({ index, result: { analysis, issues: [], model: "m", inputTokens: 10, outputTokens: 5 } });
+  test("returns the ranking, the usage and which posts failed", async () => {
+    const seen: any[] = [];
+    const { url } = await start({ compare: async (posts, o) => { seen.push([posts, o.effort, o.candidate.profile.name]); return [done(1), done(2), { index: 0, result: null, error: new Refused("policy") }]; } });
+    const r = await fetch(`${url}/compare`, json({ posts: ["a", "b", "c"], candidate: visitor() }));
+    const body = await r.json();
+    assert.equal(r.status, 200);
+    assert.deepEqual(body.ranking.map((x: any) => [x.index, x.analysis?.company ?? x.error]), [[1, "Northwind Freight"], [2, "Northwind Freight"], [0, "Claude declined to read this post"]]);
+    assert.deepEqual(body.usage, { input_tokens: 20, output_tokens: 10 });
+    assert.deepEqual(seen, [[["a", "b", "c"], "medium", "Vera Visitor"]]);
+  });
+  test("counts as two analyses, and needs both", async () => {
+    const { url, calls } = await start({ perDay: 3, compare: async () => [done(0), done(1)] });
+    const compare = () => fetch(`${url}/compare`, json({ posts: ["a", "b"] }));
+    assert.equal((await compare()).status, 200);
+    const r = await compare();
+    assert.equal(r.status, 429);
+    assert.match((await r.json()).error, /uses 2/);
+    assert.equal((await fetch(`${url}/analyze`, json({ post: POST }))).status, 200); // the one left is still there
+    assert.equal(calls.length, 1);
+  });
+  test("gives both back only when no post was billed", async () => {
+    const overloaded = Anthropic.APIError.generate(529, undefined, "overloaded", new Headers());
+    let errors: Error[] = [overloaded, overloaded];
+    const { url } = await start({ perDay: 2, compare: async () => errors.map((error, index) => ({ index, result: null, error })) });
+    const compare = async () => (await fetch(`${url}/compare`, json({ posts: ["a", "b"] }))).status;
+    assert.equal(await compare(), 503);
+    errors = [new Incomplete("cut off"), overloaded];
+    assert.equal(await compare(), 502);
+    assert.equal(await compare(), 429);
+  });
+  test("bad input doesn't use up the limit", async () => {
+    const { url } = await start({ perDay: 2, maxPostChars: 10, compare: async () => [done(0), done(1)] });
+    const status = async (b: unknown) => (await fetch(`${url}/compare`, json(b))).status;
+    assert.equal(await status({ posts: "a" }), 400);
+    assert.equal(await status({ posts: ["a"] }), 400);
+    assert.equal(await status({ posts: ["a", "b", "c", "d", "e", "f"] }), 400);
+    assert.equal(await status({ posts: ["a", " "] }), 400);
+    assert.equal(await status({ posts: ["a", "x".repeat(11)] }), 413);
+    assert.equal(await status({ posts: ["a", "b"], effort: "max" }), 400);
+    assert.equal(await status({ posts: ["a", "b"] }), 200);
+  });
+});
+
+test("questions reach the answer only when asked for", async () => {
+  const asks: boolean[] = [];
+  const questions = [{ topic: "Kubernetes", question: "Have you run it?", why: "Must-have" }];
+  const { url } = await start({ analyze: async (_, o) => { asks.push(o.ask); return { ...result(), questions: o.ask ? questions : [] }; } });
+  assert.deepEqual((await (await fetch(`${url}/analyze`, json({ post: POST, ask: true }))).json()).questions, questions);
+  assert.deepEqual((await (await fetch(`${url}/analyze`, json({ post: POST }))).json()).questions, []);
+  assert.equal((await fetch(`${url}/analyze`, json({ post: POST, ask: 1 }))).status, 400);
+  assert.deepEqual(asks, [true, false]);
 });

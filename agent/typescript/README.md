@@ -12,6 +12,7 @@ covers how the TypeScript version is built and how to run it.
 - [Usage](#usage)
 - [How the code maps to the Python version](#how-the-code-maps-to-the-python-version)
 - [Web page](#web-page)
+- [How it acts as an agent](#how-it-acts-as-an-agent)
 - [HTTP API](#http-api)
 - [Deploy](#deploy)
 - [The Claude call](#the-claude-call)
@@ -108,15 +109,22 @@ several profiles in memory.
 | `server.ts`, `serve.ts` | — | The web page and the HTTP API around `analyze()`, and their entry point. |
 | `cv.ts` | — | Turns an uploaded CV (PDF, Word, text or LinkedIn ZIP) into a profile. |
 | `pdf.ts` | — | Prints the CV and the letter to PDF without Python or Chrome, for the web page. |
+| `link.ts`, `html.ts` | — | Download a job post from a link, safely, and get its text. |
+| `compare.ts` | — | Judge several posts and rank them by fit. |
 | `site.ts` | — | Loads the page's files (`../web`) and strips their types. |
 | `paths.ts` | — | Locates `agent/shared` and the default profile. |
 | `index.ts` | `__init__.py` | Public API. |
 
-Five differences:
+Seven differences:
 
 - **The candidate is passed in, not global.** Python loads the candidate once at import.
   Here `analyze()` and `check()` take it as an argument, defaulting to `profile.load()`,
   so tests never depend on `JOBAGENT_PROFILE`.
+- **Questions, links and comparisons.** `analyze(post, { ask: true })` also returns questions
+  for the candidate, `readLink(url)` gets a post from its page, and `compare(posts)` ranks
+  several. Only this version has them. See [How it acts as an agent](#how-it-acts-as-an-agent).
+- **A post can't close its own tag.** `</job_post>` is removed from the text of a post before
+  it goes into the prompt.
 - **Drafts on request.** `analyze(post, { draftAnyway: true })` writes the drafts even when a
   hard filter fails. Only this version has it, for the web page.
 - **The job title can name a technology.** The letter's opening may say "the Backend
@@ -138,16 +146,18 @@ Anyone can use the agent from a browser, with nothing to install:
    page turns it into a form, so the person can correct what was read. It asks three things
    a CV doesn't say: the country they work from, the kind of job they would take, and the
    technologies they have never used, which is the list the checks enforce.
-2. **Paste a job post** and check the fit. The answer shows the verdict, the evidence for
-   each requirement, the gaps, and both drafts. When a hard
-   filter fails there are no drafts: the page says why, and the person can ask for them
+2. **Paste a job post, or its link,** and check the fit. With two to five posts, the page
+   compares them instead and the person picks which ones get a CV and a letter. The answer
+   shows the verdict, the evidence for each requirement, the gaps, and both drafts. When a
+   hard filter fails there are no drafts: the page says why, and the person can ask for them
    anyway. That is a second analysis, so it uses one of the day's live checks. The verdict
    doesn't change, the letter has to name what rules the job out, and every other check
    still applies.
-3. **Download the CV and the cover letter** as PDFs, only when every check passed.
+3. **Answer the agent's questions**, if it has any, and check the post again.
+4. **Download the CV and the cover letter** as PDFs, only when every check passed.
 
 Without a CV at hand, a visitor can check a post against the server's own candidate, or
-open one of three **saved examples**. Those cost nothing, so the page still has something
+open one of three **saved examples**, or a comparison of the three. Those cost nothing, so the page still has something
 to show when the day's live checks are used up. They are fictional and were written by
 following `shared/system_prompt.md`, not captured from an API call. The tests hold them to
 the schema and to every check.
@@ -164,6 +174,68 @@ bundler and no build step: at startup `site.ts` strips the types with Node's
 it). `form.ts` has the logic without DOM, so Node can test it; `main.ts` has the DOM. All
 text from the model or the post is inserted as text, never as HTML, and the page's
 Content-Security-Policy allows only its own scripts.
+
+## How it acts as an agent
+
+The model reads and judges. The code decides what happens next, what it costs and what is
+allowed. No step lets the model choose an address to open or an action to take, because the
+job post is text from a stranger that tries, now and then, to give it orders.
+
+### Reading a link
+
+`readLink()` downloads the page and gets the text without calling Claude, so it is free.
+
+- If the page describes the job as a schema.org `JobPosting` (Lever, Ashby, Get on Board and
+  many others do), it uses that: title, company, work model, location, salary, description.
+- Otherwise it takes all the visible text and the page asks the person to check it before a
+  live check is spent.
+- A page that needs a login or JavaScript, blocks the request or has almost no text gives an
+  error that says to paste the text. LinkedIn links are always refused, because its terms
+  don't allow automated reading.
+
+Any visitor can write the link and the server opens it, so `link.ts` guards against
+server-side request forgery:
+
+| Risk | What it does |
+|---|---|
+| A link to the server's own network or the host's metadata address | Only public addresses, http or https, on the default port. IPv6 is an allow list. |
+| A public name that resolves to a private address, or changes between the check and the connection (DNS rebinding) | The check runs inside the lookup the connection uses, on every address of the name. |
+| A redirect to any of those | Every redirect goes through the same checks, up to four. |
+| Huge, slow or compressed pages | 3 MB after decompression and 10 seconds for everything. The HTML reader walks the page once. |
+| Using the server as a proxy | Only text comes back, with a limit of 30 links per client per hour, and one error message for every address that isn't allowed. |
+
+### Comparing posts
+
+`compare()` makes one short call per post, in parallel, that judges the fit and writes no
+drafts. Posts don't share a call, so one can't influence how another is judged, and one that
+fails doesn't lose the rest. The order is decided in code (`byFit`), so it can be explained
+and tested: the verdict, then how many filters failed, must-haves missing, the share of
+requirements missing, and the number of matches.
+
+### Asking what the CV doesn't say
+
+With `ask`, the answer can bring up to three questions about things the post wants and the
+profile neither shows nor rules out. The drafts are still written, with those points as gaps,
+so nobody has to answer to get a result. Code drops questions about anything already listed
+as never used.
+
+The page writes the answers **into the profile**, not into the prompt: a line under the job
+where it happened, a limited skill if it wasn't in a job, or the "never used" list. So the
+person can see and edit them, they count for the next posts, and the checks hold the drafts
+to them like any other fact.
+
+### What each step costs
+
+| Step | Live checks it uses |
+|---|---|
+| Read a link | None, no Claude call |
+| Analyze one post, with or without questions | 1 |
+| Check again with the answers | 1 |
+| Compare 2 to 5 posts | 2 |
+| Write the CV and letter for a compared post | 1 |
+
+A comparison counts as two because judging five posts should cost about what two full
+analyses do. That is an estimate from the price list, not a measurement.
 
 ## HTTP API
 
@@ -182,7 +254,9 @@ curl -X POST localhost:8080/profile -H 'Content-Type: application/octet-stream' 
 | `GET /api` | Candidate name, model, limits, analyses left today, and endpoints. |
 | `GET /health` | `{"status": "ok"}`, for the hosting platform's health check. |
 | `POST /profile` | The CV file as the raw body, up to 5 MB. Returns `{"candidate": {...}, "source": "pdf" \| "text" \| "linkedin"}`. The kind of file is detected from its content. |
-| `POST /analyze` | Body `{"post": "...", "effort": "low" \| "medium" \| "high", "candidate": {...}, "draft_anyway": false}`, or the post as `text/plain`. `draft_anyway` asks for the drafts even when a hard filter fails. Effort defaults to `high` (the page sends `medium`). Without `candidate` it uses the server's own. |
+| `POST /analyze` | Body `{"post": "...", "effort": "low" \| "medium" \| "high", "candidate": {...}, "draft_anyway": false, "ask": false}`, or the post as `text/plain`. `ask` adds `questions` to the answer, a list of `{"topic", "question", "why"}`. `draft_anyway` asks for the drafts even when a hard filter fails. Effort defaults to `high` (the page sends `medium`). Without `candidate` it uses the server's own. |
+| `POST /post` | Body `{"url": "https://..."}`. Returns `{"text": "...", "source": "job" \| "page", "truncated": false}`. |
+| `POST /compare` | Body `{"posts": ["...", "..."], "effort": "medium", "candidate": {...}}`, 2 to 5 posts. Returns `{"ranking": [{"index": 1, "analysis": {...}, "issues": []}], "model", "usage"}`, best fit first. `index` is the position in the request. A post that failed has `"analysis": null` and an `error`. |
 | `POST /pdf` | Body `{"kind": "cv" \| "letter", "analysis": {...}, "candidate": {...}, "date": "YYYY-MM-DD", "draft_anyway": false}`, with the analysis that `/analyze` returned. Returns the PDF. The checks run again here, so an edited draft that breaks a rule is refused. |
 
 A PDF for the server's own candidate leaves out their email and phone, because any visitor
@@ -195,6 +269,7 @@ A successful `/analyze` returns:
   "analysis": { "company": "...", "fit": "partial", "matches": [], "gaps": [], "draft": {} },
   "issues": [],
   "ok": true,
+  "questions": [],
   "offer": { "folder": "01 Northwind Freight", "...": "the draft in cv-generator format, only when ok" },
   "model": "claude-haiku-5-5",
   "usage": { "input_tokens": 4100, "output_tokens": 2300 }
@@ -202,7 +277,7 @@ A successful `/analyze` returns:
 ```
 
 Errors are JSON `{"error": "..."}`: `400` bad input, `401` missing or wrong token, `413`
-body, post or candidate too long, `415` wrong content type, `422` Claude declined, the file
+body, post or candidate too long, `415` wrong content type, `422` Claude declined, the link can't be read, the file
 can't be used as a CV, or the draft didn't pass the checks, `429` over a limit (with
 `Retry-After`), `502`/`503` the Claude API failed or its answer was incomplete. API error details
 and post text never reach the response or the logs.
@@ -217,7 +292,8 @@ Every call spends money on your key, so the server protects it:
 | `JOBAGENT_MODEL` | `claude-haiku-5-5` | The model that analyzes posts. See [The model](#the-model). |
 | `JOBAGENT_API_TOKEN` | — | When set, every `POST` needs `Authorization: Bearer <token>`, and the page asks for it as an access code. |
 | `RATE_LIMIT_PER_HOUR` | `10` | Requests per client per hour that reach Claude (`0` turns it off). |
-| `DAILY_LIMIT` | `10` | Analyses per day for the whole server, all visitors together (`0` turns it off). |
+| `DAILY_LIMIT` | `10` | Analyses per day for the whole server, all visitors together (`0` turns it off). A comparison counts as 2. |
+| `LINK_LIMIT_PER_HOUR` | `30` | Job posts read from a link, per client per hour (`0` turns it off). They don't use Claude. |
 | `IMPORT_DAILY_LIMIT` | `10` | CVs read by Claude per day for the whole server (`0` turns it off). LinkedIn ZIPs and forms filled in by hand don't count, because they don't use Claude. |
 | `ALLOWED_ORIGINS` | — | Comma-separated sites allowed to call from a browser (CORS), or `*`. |
 | `TRUST_PROXY` | — | `1` to take the client address from `X-Forwarded-For`. Set it behind Render, Cloud Run or any load balancer, or every caller shares one limit. |
@@ -335,7 +411,7 @@ python ../../cv-generator/print_offer.py offer.json out
 ## Tests
 
 ```
-npm test            # node --test, 143 tests, no network or API key needed
+npm test            # node --test, 185 tests, no network or API key needed
 npm run typecheck   # tsc --noEmit, strict mode
 ```
 
@@ -348,13 +424,16 @@ the same cases.
 | `checks.test.ts` | Every guardrail, one broken variant per rule (same cases as Python). |
 | `agent.test.ts` | The request sent to the API, refusals, truncated answers and empty posts, with a fake client. |
 | `prompt.test.ts` | The template is fully filled and keeps contact details out. **The prompt is byte-for-byte equal to the Python one** (it runs Python if available, and skips otherwise). **The Zod schema has the same shape as `shared/fit_analysis.schema.json`**: types, properties, required fields and enums. |
+| `compare.test.ts` | The order, one call per post, a post that fails, the checks without drafts, and which questions are kept. |
+| `link.test.ts` | Addresses that must not be reached (private, mapped, odd spellings, names, redirects), limits, compression, charsets and every error message, against local servers. |
+| `html.test.ts` | Text from HTML, broken and hostile pages, and `JobPosting` data. |
 | `offer.test.ts` | Mapping to the cv-generator format. |
 | `profile.test.ts` | Validation, every edit, warnings and import merging. **Saving writes exactly the same bytes as Python**, so both CLIs can edit the same file. |
 | `linkedin.test.ts` | The export from a folder and from a ZIP, the CSV parser (quotes and line breaks), descriptions split into bullets, and the PDF path with a fake client. |
 | `server.test.ts` | The HTTP API with a fake `analyze()`: the response shape, plain-text posts, bad input, size limits, the token, per-client and daily limits (and that bad requests don't use them up), forwarded addresses, CORS, refusals and API errors without leaking details, and logs without post or CV text. Also the visitor's candidate, uploads, PDFs, the separate limits and what is left today. |
 | `cv.test.ts` | Detecting the kind of file by content, Word text, ZIP bombs, PDFs that are too long or damaged, and what counts as a spent call. |
 | `pdf.test.ts` | Reads the text back from the PDFs: every section, missing contact details, accents, long CVs, links, and letters in English and Spanish. |
-| `form.test.ts` | The page's form: a profile survives the round trip, loose typing, and what is still missing. |
+| `form.test.ts` | The page's form: a profile survives the round trip, loose typing, what is still missing, and how answers enter the profile. |
 | `site.test.ts` | Every file the page asks for is served, nothing inline, and the saved examples pass the schema and the checks. |
 | `cli.test.ts` | The text report matches Python's line for line, JSON, `--offer`, no PDFs when checks fail, usage errors, and the profile commands end to end. |
 

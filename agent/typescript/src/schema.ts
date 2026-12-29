@@ -53,5 +53,21 @@ export const FitAnalysis = z.object({
   draft: Draft.nullable().describe("Null when fit is 'no'"),
 });
 
+/**
+ * What only this version asks the model for, so none of it is in the shared schema: a question
+ * for the candidate, and a judgment without drafts for comparing posts.
+ */
+export const Question = z.object({
+  topic: z.string().describe("The skill or experience in 1-4 words, as the post names it"),
+  question: z.string().describe("One question to the candidate, in the second person"),
+  why: z.string().describe("What the answer could change, in one short sentence"),
+});
+export const FitWithQuestions = FitAnalysis.extend({
+  questions: z.array(Question).describe("0-3 questions, most important first"),
+});
+export const Screening = FitAnalysis.omit({ draft: true });
+
+export type Question = z.infer<typeof Question>;
+export type Screening = z.infer<typeof Screening>;
 export type FitAnalysis = z.infer<typeof FitAnalysis>;
 export type Draft = z.infer<typeof Draft>;

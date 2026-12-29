@@ -24,7 +24,7 @@ services:
       - key: RATE_LIMIT_PER_HOUR
         value: "10"
       - key: DAILY_LIMIT
-        value: "10"            # analyses per day, all visitors together
+        value: "10"            # analyses per day, all visitors together; a comparison counts as 2
       - key: IMPORT_DAILY_LIMIT
         value: "10"            # CVs read by Claude per day, all visitors together
       - key: JOBAGENT_MODEL
