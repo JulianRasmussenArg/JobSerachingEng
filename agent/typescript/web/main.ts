@@ -571,5 +571,7 @@ async function loadInfo() {
   $("sample-name").textContent = info.candidate;
   $("sample-note").textContent = `The agent will check the post against the CV of ${info.candidate}, the candidate this server comes with. Nothing to fill in.`;
   $("token-card").hidden = !info.token_required;
+  $("connect").hidden = info.token_required; // a private server isn't for visitors to connect to
+  $("mcp-url").textContent = `${location.origin}/mcp`;
   updateGo();
 }

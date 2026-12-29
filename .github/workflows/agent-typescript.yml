@@ -57,4 +57,7 @@ jobs:
           curl -sf localhost:8080/web/main.ts > /dev/null
           python3 -c "import json; print(json.dumps({'kind': 'cv', 'analysis': json.load(open('agent/python/tests/fixtures/good_analysis.json'))}))" > pdf.json
           curl -sf localhost:8080/pdf -H 'Authorization: Bearer test' -H 'Content-Type: application/json' -d @pdf.json | head -c 5 | grep -q '%PDF-'
+          # The MCP server answers a client's first message.
+          curl -sf localhost:8080/mcp -H 'Authorization: Bearer test' -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' | grep -q '"name":"jobagent"'
           docker logs api

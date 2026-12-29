@@ -13,6 +13,7 @@ covers how the TypeScript version is built and how to run it.
 - [How the code maps to the Python version](#how-the-code-maps-to-the-python-version)
 - [Web page](#web-page)
 - [How it acts as an agent](#how-it-acts-as-an-agent)
+- [MCP server: use it from your own Claude](#mcp-server-use-it-from-your-own-claude)
 - [HTTP API](#http-api)
 - [Deploy](#deploy)
 - [The Claude call](#the-claude-call)
@@ -34,7 +35,7 @@ cd agent/typescript
 npm install
 ```
 
-Dependencies are kept small: `@anthropic-ai/sdk` (the official SDK), `zod` (the output
+Dependencies are kept small: `@anthropic-ai/sdk` and `@modelcontextprotocol/server` (the official SDKs), `zod` (the output
 schema and its validation), `fflate` (reading ZIP and .docx files), and `pdfkit` with
 `dejavu-fonts-ttf` (the PDFs of the web page).
 
@@ -112,11 +113,14 @@ several profiles in memory.
 | `link.ts`, `html.ts` | — | Download a job post from a link, safely, and get its text. |
 | `experience.ts` | — | Time worked, from the dates of the jobs. |
 | `compare.ts` | — | Judge several posts and rank them by fit. |
+| `mcp.ts` | — | The MCP server: the tools a person's own Claude uses. |
+| `downloads.ts` | — | Keeps the PDFs made through MCP in memory for a few minutes. |
+| `visitor.ts`, `limiter.ts` | — | What a stranger's profile must have, and the usage limits. Shared by the HTTP API and the MCP server. |
 | `site.ts` | — | Loads the page's files (`../web`) and strips their types. |
 | `paths.ts` | — | Locates `agent/shared` and the default profile. |
 | `index.ts` | `__init__.py` | Public API. |
 
-Eight differences:
+Nine differences:
 
 - **The candidate is passed in, not global.** Python loads the candidate once at import.
   Here `analyze()` and `check()` take it as an argument, defaulting to `profile.load()`,
@@ -129,6 +133,8 @@ Eight differences:
   the model the total and the time in each job. Left to add them up itself, the model once
   reported "10+ years" as missing for a candidate who had worked since 2015. The drafts
   don't quote these figures, because the checks only accept numbers written in the profile.
+- **It is also an MCP server**, for people who want to use it from their own Claude. See
+  [MCP server](#mcp-server-use-it-from-your-own-claude).
 - **A post can't close its own tag.** `</job_post>` is removed from the text of a post before
   it goes into the prompt.
 - **Drafts on request.** `analyze(post, { draftAnyway: true })` writes the drafts even when a
@@ -169,7 +175,8 @@ following `shared/system_prompt.md`, not captured from an API call. The tests ho
 the schema and to every check.
 
 **Personal data.** A CV goes from the browser to this server and from there to the Claude
-API. The server keeps nothing: no file is written, and the logs have one line per request
+API. The server keeps nothing (PDFs made through the [MCP server](#mcp-server-use-it-from-your-own-claude)
+are the one exception, for 15 minutes in memory): no file is written, and the logs have one line per request
 with no post or CV text, not even inside an error message. The form is kept in the tab's
 `sessionStorage`, so a reload doesn't lose it, and it is gone when the tab closes. "Save
 profile to a file" downloads it in the candidate file format, which the CLI also reads.
@@ -243,6 +250,95 @@ to them like any other fact.
 A comparison counts as two because judging five posts should cost about what two full
 analyses do. That is an estimate from the price list, not a measurement.
 
+## MCP server: use it from your own Claude
+
+The same service is a [Model Context Protocol](https://modelcontextprotocol.io) server at
+`/mcp`. A person adds that address to their Claude and works in a normal conversation: they
+attach a CV, paste a job post, answer questions and get the two PDFs.
+
+**Who does what.** The person's Claude reads, judges and writes, on their own plan. This server
+never calls the Claude API for it, so it needs no key, spends nothing and has no daily limit of
+analyses. Nobody shares a password or an API key with anyone. The server contributes the
+method and the parts that are better done in code.
+
+### Add it to Claude
+
+It works on every plan. The free plan allows one custom connector.
+
+1. Open <https://jobagent-api-4pdx.onrender.com/> and wait for the page. The free host sleeps
+   after 15 minutes without visits and takes about a minute to wake up, which can make the next
+   steps fail.
+2. In Claude, open [Connectors](https://claude.ai/customize/connectors), select **Add**, then
+   **Add custom connector**.
+3. Enter `https://jobagent-api-4pdx.onrender.com/mcp` as the server URL and continue.
+4. If it asks how to sign in, choose **No sign-in**. Then select **Add**, and **Connect** if it
+   appears.
+5. In a new chat, check in the **+** menu that the connector is on. Attach your CV, paste a job
+   post or its link, and ask, for example, "How well does this job fit me? Use the Job fit agent."
+
+On Team and Enterprise plans an Owner adds it for the organization, in Organization settings >
+Connectors. These steps come from
+[Claude's documentation](https://claude.com/docs/connectors/custom/remote-mcp.md), which is the
+place to look if a screen has changed.
+
+In Claude Code:
+
+```
+claude mcp add --transport http jobagent https://jobagent-api-4pdx.onrender.com/mcp
+```
+
+To try local changes, run `npm run serve` and add `http://localhost:8080/mcp` to Claude Code
+the same way. Claude on the web can't reach your computer. If the server has a
+`JOBAGENT_API_TOKEN`, send it as an `Authorization: Bearer <token>` header: in the connector's
+dialog choose **API key**, or in Claude Code add `--header "Authorization: Bearer <token>"`.
+
+### Tools
+
+| Tool | What it does |
+|---|---|
+| `get_application_method` | The steps, the rules for judging and drafting (the same `shared/system_prompt.md` every version uses, without a candidate in it) and the profile format. |
+| `check_profile` | Validates the profile Claude built from the CV, says what is missing, and adds up the years of experience. |
+| `read_job_post` | Gets the text of a post from its link, with the [same protections](#reading-a-link) as the page. |
+| `rank_job_posts` | Orders 2 to 10 judged posts with the same fixed rules as the page's comparison. |
+| `create_application` | Runs every check on the draft. If all pass, prints the CV and the letter and returns two links. If not, returns what to correct. |
+
+There is also a prompt, `check_job_post`, which starts the whole flow from a link or a text.
+
+### Design decisions
+
+- **Checking and printing are one tool.** A model can skip a step it was told to take. Here it
+  can't: the only way to a PDF goes through the checks.
+- **The person confirms the profile.** The checks compare the draft with the profile, and it is
+  Claude who writes the profile from the CV. The server never sees the CV, so it can't tell if
+  something was added. That is why the method has the person confirm the profile first, and says
+  to correct the draft, never the profile, when a check fails. This is an instruction, not a
+  guarantee. On the web page the person edits the profile in a form instead.
+- **No sampling.** MCP has a feature for a server to borrow the client's model. It is deprecated
+  since the 2026-07-28 specification and Claude doesn't support it.
+- **Stateless.** Each call carries the profile it needs, so the server has no sessions or
+  accounts and can restart at any time. The cost is that Claude sends the profile more than once.
+- **Links, not files.** Claude shows text and images from a tool, so the PDFs are
+  delivered as download links.
+- **Two protocol versions.** The SDK answers clients of the 2025 protocol and of 2026-07-28 with
+  the same code. The tests cover both.
+
+### Security and personal data
+
+Without a token, anyone with the address can use the server.
+
+| Risk | What it does |
+|---|---|
+| CVs left on the server | Nothing is written to disk. Only the finished PDFs stay, in memory, and a timer erases them after 15 minutes. |
+| Someone else opening a PDF | The link has 192 random bits and is left out of the logs. Whoever has the link can open it, and the tool says so. |
+| Personal data in the logs | One line per call with the tool's name and how it ended. No arguments, results or error details. |
+| Heavy use | Hourly limits for links and for printed applications, shared by all users: Claude calls from Anthropic's addresses, so a limit per address wouldn't tell people apart. Also limits on the size of requests, profiles and drafts, and 50 MB for waiting PDFs. |
+| Links into the server's network | The protections in [Reading a link](#reading-a-link). |
+| A post with hidden orders | It is returned inside `<job_post>`, which it can't close, marked as information and not instructions. Whatever Claude makes of it, the checks still run on the draft. |
+| Another site's page calling the server | Browser calls are refused unless they come from Claude or `ALLOWED_ORIGINS`. |
+
+The shared limits have a weak side: one person can use up the hour for everyone. For a demo
+that is acceptable. A service with real users would need accounts (OAuth) and a limit for each.
+
 ## HTTP API
 
 `src/server.ts` serves the page and puts `analyze()` behind HTTP, so another app can use
@@ -263,6 +359,8 @@ curl -X POST localhost:8080/profile -H 'Content-Type: application/octet-stream' 
 | `POST /analyze` | Body `{"post": "...", "effort": "low" \| "medium" \| "high", "candidate": {...}, "draft_anyway": false, "ask": false}`, or the post as `text/plain`. `ask` adds `questions` to the answer, a list of `{"topic", "question", "why"}`. `draft_anyway` asks for the drafts even when a hard filter fails. Effort defaults to `high` (the page sends `medium`). Without `candidate` it uses the server's own. |
 | `POST /post` | Body `{"url": "https://..."}`. Returns `{"text": "...", "source": "job" \| "page", "truncated": false}`. |
 | `POST /compare` | Body `{"posts": ["...", "..."], "effort": "medium", "candidate": {...}}`, 2 to 5 posts. Returns `{"ranking": [{"index": 1, "analysis": {...}, "issues": []}], "model", "usage"}`, best fit first. `index` is the position in the request. A post that failed has `"analysis": null` and an `error`. |
+| `POST /mcp` | The [MCP server](#mcp-server-use-it-from-your-own-claude), over Streamable HTTP. |
+| `GET /download/<secret>` | A PDF made through `/mcp`, for 15 minutes. |
 | `POST /pdf` | Body `{"kind": "cv" \| "letter", "analysis": {...}, "candidate": {...}, "date": "YYYY-MM-DD", "draft_anyway": false}`, with the analysis that `/analyze` returned. Returns the PDF. The checks run again here, so an edited draft that breaks a rule is refused. |
 
 A PDF for the server's own candidate leaves out their email and phone, because any visitor
@@ -300,6 +398,9 @@ Every call spends money on your key, so the server protects it:
 | `RATE_LIMIT_PER_HOUR` | `10` | Requests per client per hour that reach Claude (`0` turns it off). |
 | `DAILY_LIMIT` | `10` | Analyses per day for the whole server, all visitors together (`0` turns it off). A comparison counts as 2. |
 | `LINK_LIMIT_PER_HOUR` | `30` | Job posts read from a link, per client per hour (`0` turns it off). They don't use Claude. |
+| `MCP_LINKS_PER_HOUR` | `120` | Links read through `/mcp` per hour, all users together (`0` turns it off). |
+| `MCP_APPLICATIONS_PER_HOUR` | `60` | CV and letter pairs printed through `/mcp` per hour, all users together (`0` turns it off). |
+| `PUBLIC_URL` | `RENDER_EXTERNAL_URL`, or the request's host | The address people use, for the download links `/mcp` gives. Render sets its own, so it is only needed elsewhere. |
 | `IMPORT_DAILY_LIMIT` | `10` | CVs read by Claude per day for the whole server (`0` turns it off). LinkedIn ZIPs and forms filled in by hand don't count, because they don't use Claude. |
 | `ALLOWED_ORIGINS` | — | Comma-separated sites allowed to call from a browser (CORS), or `*`. |
 | `TRUST_PROXY` | — | `1` to take the client address from `X-Forwarded-For`. Set it behind Render, Cloud Run or any load balancer, or every caller shares one limit. |
@@ -417,7 +518,7 @@ python ../../cv-generator/print_offer.py offer.json out
 ## Tests
 
 ```
-npm test            # node --test, 192 tests, no network or API key needed
+npm test            # node --test, 215 tests, no network or API key needed
 npm run typecheck   # tsc --noEmit, strict mode
 ```
 
@@ -434,6 +535,8 @@ the same cases.
 | `link.test.ts` | Addresses that must not be reached (private, mapped, odd spellings, names, redirects), limits, compression, charsets and every error message, against local servers. |
 | `html.test.ts` | Text from HTML, broken and hostile pages, and `JobPosting` data. |
 | `experience.test.ts` | Date formats in English and Spanish, unclear dates, overlaps and breaks, and that both prompts get the figures. |
+| `mcp.test.ts` | The MCP server called by the official MCP client over HTTP, in both protocol versions: from the method to the PDFs, every tool's errors, limits, expired links, the token, other origins, and logs without personal data. |
+| `downloads.test.ts` | Links that can't be guessed, files erased on time, and the memory limit. |
 | `offer.test.ts` | Mapping to the cv-generator format. |
 | `profile.test.ts` | Validation, every edit, warnings and import merging. **Saving writes exactly the same bytes as Python**, so both CLIs can edit the same file. |
 | `linkedin.test.ts` | The export from a folder and from a ZIP, the CSV parser (quotes and line breaks), descriptions split into bullets, and the PDF path with a fake client. |

@@ -9,6 +9,8 @@
  *   POST /analyze   {"post": "...", "effort": "low" | "medium" | "high", "candidate": {...}, "draft_anyway": false}  (or the post as text/plain)
  *   POST /post      {"url": "https://..."} -> the text of the job post at that link
  *   POST /compare   {"posts": ["...", "..."], "candidate": {...}, "effort": "medium"} -> the posts ranked by fit, without drafts
+ *   POST /mcp       the MCP server (mcp.ts): the same agent as a connector inside the visitor's own Claude
+ *   GET  /download/<secret>  a PDF made through /mcp, for a few minutes
  *   POST /pdf       {"kind": "cv" | "letter", "analysis": {...}, "candidate": {...}, "date": "YYYY-MM-DD"} -> a PDF
  *
  * "draft_anyway": true asks for the drafts even when a hard filter fails. /pdf needs it too, to
@@ -22,7 +24,8 @@
  * per-client hourly limit on every call that reaches Claude, daily limits for the whole server
  * (one for analyses, one for reading CVs), and size limits. Work that doesn't reach Claude has its own, looser limit.
  *
- * Visitors send personal data, so nothing is stored, and the one log line per request never
+ * Visitors send personal data, so nothing is stored (PDFs made through /mcp wait a few minutes in
+ * memory, see downloads.ts), and the one log line per request never
  * has post text, CV text or an error message that could quote them.
  *
  * createApi() takes everything it needs as options, so tests run it with fakes.
@@ -32,17 +35,20 @@ import Anthropic from "@anthropic-ai/sdk";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { Incomplete, MODEL, Refused, type AnalysisResult, type Effort } from "./agent.ts";
-import { profileText } from "./candidate.ts";
 import { check } from "./checks.ts";
 import type { Compared } from "./compare.ts";
 import { CvError, detect, type CvFile } from "./cv.ts";
+import { Downloads } from "./downloads.ts";
+import { Limiter } from "./limiter.ts";
 import { LinkError, type LinkedPost } from "./link.ts";
 import type { Imported } from "./linkedin.ts";
+import { createMcp } from "./mcp.ts";
 import { toOffer } from "./offer.ts";
-import { cvPdf, letterPdf } from "./pdf.ts";
+import { cvPdf, DAY_PATTERN, letterPdf, pdfName } from "./pdf.ts";
 import { parseCandidate, ProfileError, type CandidateFile } from "./profile.ts";
 import { FitAnalysis } from "./schema.ts";
 import { loadSite, SITE_HEADERS } from "./site.ts";
+import { TooLong, visitorCandidate } from "./visitor.ts";
 
 export type AnalyzeFn = (post: string, opts: { candidate: CandidateFile; effort: Effort; draftAnyway: boolean; ask: boolean }) => Promise<AnalysisResult>;
 
@@ -76,6 +82,12 @@ export interface ApiOptions {
   freePerClientPerHour?: number;
   /** Links read per client per hour. Its own limit, so the server isn't useful as a proxy. 0 turns it off. Default 30. */
   linksPerClientPerHour?: number;
+  /** Links read through /mcp per hour, all users together (see mcp.ts). 0 turns it off. Default 120. */
+  mcpLinksPerHour?: number;
+  /** Applications printed through /mcp per hour, all users together. 0 turns it off. Default 60. */
+  mcpApplicationsPerHour?: number;
+  /** The address people reach this server at, for the download links /mcp gives. Default: the request's Host. */
+  publicUrl?: string;
   /** Largest JSON or text body in bytes. Default 512 KB. */
   maxBodyBytes?: number;
   /** Largest CV upload in bytes. Default 5 MB. */
@@ -104,8 +116,9 @@ class HttpError extends Error {
   }
 }
 
-/** Each technology becomes a check run over the whole draft, so a visitor's list needs a cap. */
-const MAX_NOT_IN_PROFILE = 200;
+/** Where a browser-based Claude would call /mcp from. */
+const CLAUDE_ORIGINS = ["https://claude.ai", "https://claude.com"];
+const DOWNLOAD = "/download/";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
@@ -117,49 +130,10 @@ export const MAX_COMPARED = 5;
  */
 export const COMPARE_COST = 2;
 
-/** Fixed-window counters: simple, in memory, enough for one small instance. */
-class Limiter {
-  private windows = new Map<string, { start: number; count: number }>();
-  private readonly limit: number;
-  private readonly windowMs: number;
-  private readonly now: () => number;
-  constructor(limit: number, windowMs: number, now: () => number) {
-    this.limit = limit;
-    this.windowMs = windowMs;
-    this.now = now;
-  }
-
-  /** Counts a request that costs `n`; returns seconds to wait when it doesn't fit in the limit, else 0. */
-  take(key: string, n = 1): number {
-    if (this.limit <= 0) return 0;
-    const t = this.now();
-    let w = this.windows.get(key);
-    if (!w || t - w.start >= this.windowMs) {
-      w = { start: t, count: 0 };
-      this.windows.set(key, w);
-      if (this.windows.size > 10_000) this.prune(t);
-    }
-    if (w.count + n > this.limit) return Math.ceil((w.start + this.windowMs - t) / 1000);
-    w.count += n;
-    return 0;
-  }
-
-  /** Requests left in the current window, or null without a limit. */
-  left(key: string): number | null {
-    if (this.limit <= 0) return null;
-    const w = this.windows.get(key);
-    return !w || this.now() - w.start >= this.windowMs ? this.limit : this.limit - w.count;
-  }
-
-  /** Gives back a request that failed before reaching Claude. */
-  refund(key: string, n = 1) {
-    const w = this.windows.get(key);
-    if (w) w.count = Math.max(0, w.count - n);
-  }
-
-  private prune(t: number) {
-    for (const [k, w] of this.windows) if (t - w.start >= this.windowMs) this.windows.delete(k);
-  }
+/** The path for the log line. A download link is a secret, so its token stays out. */
+function loggable(url = ""): string {
+  const path = url.split("?")[0];
+  return path.startsWith(DOWNLOAD) ? `${DOWNLOAD}...` : path;
 }
 
 function sameSecret(a: string, b: string): boolean {
@@ -195,6 +169,11 @@ export function createApi(o: ApiOptions): Server {
   const free = new Limiter(o.freePerClientPerHour ?? 120, HOUR, now);
   const links = new Limiter(o.linksPerClientPerHour ?? 30, HOUR, now);
   const site = loadSite();
+  const downloads = new Downloads({ now });
+  const mcp = createMcp({
+    readLink: o.readLink, downloads, maxPostChars: maxPost, maxProfileChars: maxProfile,
+    linksPerHour: o.mcpLinksPerHour, applicationsPerHour: o.mcpApplicationsPerHour, log, now,
+  });
 
   function clientOf(req: IncomingMessage): string {
     const fwd = req.headers["x-forwarded-for"];
@@ -276,21 +255,14 @@ export function createApi(o: ApiOptions): Server {
   }
 
   /** The visitor's candidate, or null when the request doesn't bring one. */
-  function visitorCandidate(data: unknown): CandidateFile | null {
+  function candidateOf(data: unknown): CandidateFile | null {
     if (data === undefined || data === null) return null;
-    let c: CandidateFile;
     try {
-      c = parseCandidate(data);
+      return visitorCandidate(data, maxProfile);
     } catch (e) {
-      if (e instanceof ProfileError) throw new HttpError(400, `'candidate' is not valid: ${e.message.slice(0, 500)}`);
+      if (e instanceof ProfileError) throw new HttpError(e instanceof TooLong ? 413 : 400, e.message);
       throw e;
     }
-    if (!c.profile.jobs.length) throw new HttpError(400, "'candidate' needs at least one job");
-    if (!c.criteria.hire_from.trim()) throw new HttpError(400, "'candidate' needs criteria.hire_from, the country to be hired from");
-    if (c.not_in_profile.length > MAX_NOT_IN_PROFILE) throw new HttpError(400, `not_in_profile has too many entries (max ${MAX_NOT_IN_PROFILE})`);
-    if (profileText(c).length + JSON.stringify(c.criteria).length > maxProfile)
-      throw new HttpError(413, `'candidate' is too long (max ${maxProfile} characters)`);
-    return c;
   }
 
   async function profileRoute(req: IncomingMessage, res: ServerResponse) {
@@ -322,7 +294,7 @@ export function createApi(o: ApiOptions): Server {
     const data: Record<string, unknown> = type === "application/json" ? parseObject(raw) : { post: raw.toString("utf8") };
     const post = postOf(data.post, "'post'");
     const effort = effortOf(data.effort ?? "high");
-    const candidate = visitorCandidate(data.candidate) ?? o.candidate;
+    const candidate = candidateOf(data.candidate) ?? o.candidate;
     const draftAnyway = flag(data, "draft_anyway");
     const ask = flag(data, "ask");
     const refund = takePaid(req, perDay, "the daily limit of this demo is used up, try again tomorrow");
@@ -363,7 +335,7 @@ export function createApi(o: ApiOptions): Server {
       throw new HttpError(400, `'posts' must be a list of 2 to ${MAX_COMPARED} job posts`);
     const posts = data.posts.map((p, i) => postOf(p, `'posts[${i}]'`));
     const effort = effortOf(data.effort ?? "medium");
-    const candidate = visitorCandidate(data.candidate) ?? o.candidate;
+    const candidate = candidateOf(data.candidate) ?? o.candidate;
     const refund = takePaid(req, perDay, `a comparison uses ${COMPARE_COST} of the day's analyses and there aren't enough left, try again tomorrow`, COMPARE_COST);
     const ranked = await o.compare(posts, { candidate, effort });
     if (ranked.every((r) => !r.result)) {
@@ -389,10 +361,10 @@ export function createApi(o: ApiOptions): Server {
     const data = parseObject(await readBody(req, maxBody));
     if (data.kind !== "cv" && data.kind !== "letter") throw new HttpError(400, "'kind' must be cv or letter");
     const day = data.date ?? new Date(now()).toISOString().slice(0, 10);
-    if (typeof day !== "string" || !/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(day)) throw new HttpError(400, "'date' must be YYYY-MM-DD");
+    if (typeof day !== "string" || !DAY_PATTERN.test(day)) throw new HttpError(400, "'date' must be YYYY-MM-DD");
     const parsed = FitAnalysis.safeParse(data.analysis);
     if (!parsed.success) throw new HttpError(400, "'analysis' must be the analysis that /analyze returned");
-    const visitor = visitorCandidate(data.candidate);
+    const visitor = candidateOf(data.candidate);
     // The checks run again here, so no PDF leaves with a claim they would have stopped.
     if (!parsed.data.draft || check(parsed.data, visitor ?? o.candidate, { draftAnyway: flag(data, "draft_anyway") }).length)
       throw new HttpError(422, "there is no draft that passed every check, so there is nothing to print");
@@ -401,15 +373,49 @@ export function createApi(o: ApiOptions): Server {
     const profile = visitor?.profile ?? { ...o.candidate.profile, email: "", phone: "" };
     const offer = toOffer(parsed.data);
     const pdf = data.kind === "cv" ? await cvPdf(profile, offer) : await letterPdf(profile, offer, day);
-    const name = `${profile.name} - ${data.kind === "cv" ? "CV" : "Cover letter"} (${offer.role}, ${offer.company})`
-      .toWellFormed().replace(/[\u0000-\u001f\u007f"*/:<>?\\|]/g, " ").replace(/\s+/g, " ").slice(0, 150).trim() + ".pdf";
+    sendPdf(res, pdfName(data.kind, profile, offer), pdf);
+  }
+
+  function sendPdf(res: ServerResponse, name: string, pdf: Buffer, body = true) {
     res.writeHead(200, {
       "Content-Type": "application/pdf",
       "Content-Length": pdf.length,
       "Cache-Control": "no-store",
-      "Content-Disposition": `attachment; filename="${data.kind}.pdf"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()]/g, (c) => "%" + c.charCodeAt(0).toString(16))}`,
+      "X-Content-Type-Options": "nosniff",
+      "Content-Disposition": `attachment; filename="application.pdf"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()]/g, (c) => "%" + c.charCodeAt(0).toString(16))}`,
     });
-    res.end(pdf);
+    res.end(body ? pdf : undefined);
+  }
+
+  /** The MCP endpoint (mcp.ts). Its handler speaks the web's Request and Response, so this translates. */
+  async function mcpRoute(req: IncomingMessage, res: ServerResponse) {
+    // Asked for by the MCP specification. Claude calls from its servers, normally without an Origin.
+    const origin = req.headers.origin;
+    if (origin && !origins.includes("*") && !origins.includes(origin) && !CLAUDE_ORIGINS.includes(origin)) throw new HttpError(403, "origin not allowed");
+    authorize(req);
+    const base = o.publicUrl ?? `http://${req.headers.host}`;
+    if (!URL.canParse("/mcp", base)) throw new HttpError(400, "bad Host header");
+    const body = req.method === "POST" ? await readBody(req, maxBody) : undefined;
+    const headers = new Headers();
+    for (const name of ["accept", "content-type", ...Object.keys(req.headers).filter((h) => h.startsWith("mcp-"))]) {
+      const v = req.headers[name];
+      if (typeof v === "string") headers.set(name, v);
+    }
+    const gone = new AbortController();
+    res.on("close", () => gone.abort());
+    const answer = await mcp.fetch(new Request(new URL("/mcp", base), { method: req.method, headers, body: body && new Uint8Array(body), signal: gone.signal }));
+    res.writeHead(answer.status, { ...Object.fromEntries(answer.headers), "Cache-Control": "no-store" });
+    if (!answer.body) return void res.end();
+    for await (const chunk of answer.body) res.write(chunk);
+    res.end();
+  }
+
+  function downloadRoute(req: IncomingMessage, res: ServerResponse, token: string) {
+    const found = downloads.get(token);
+    if (found) return sendPdf(res, found.name, found.pdf, req.method === "GET");
+    // A person sees this one, in the browser.
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(req.method === "GET" ? `This link has expired. PDFs are erased ${downloads.minutes} minutes after they are made. Ask Claude to make them again.\n` : undefined);
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
@@ -426,6 +432,8 @@ export function createApi(o: ApiOptions): Server {
       res.end(asset.body);
       return;
     }
+    if (path === "/mcp") return mcpRoute(req, res);
+    if (path.startsWith(DOWNLOAD) && (req.method === "GET" || req.method === "HEAD")) return downloadRoute(req, res, path.slice(DOWNLOAD.length));
     if (path === "/api" && req.method === "GET")
       return send(res, 200, {
         service: "jobagent",
@@ -445,6 +453,7 @@ export function createApi(o: ApiOptions): Server {
           "POST /post": { body: { url: "link to a job post; returns its text" } },
           "POST /compare": { body: { posts: `2 to ${MAX_COMPARED} job posts`, effort: "as in /analyze, default medium", candidate: "optional" } },
           "POST /pdf": { body: { kind: "cv | letter", analysis: "from /analyze", candidate: "optional", date: "optional, YYYY-MM-DD", draft_anyway: "as sent to /analyze" } },
+          "POST /mcp": "MCP server (Streamable HTTP): add this address to Claude as a custom connector",
           "GET /health": {},
         },
         source: "https://github.com/JulianRasmussenArg/JobSerachingEng/tree/main/agent",
@@ -482,6 +491,6 @@ export function createApi(o: ApiOptions): Server {
         log(`error: ${(e as Error)?.name ?? typeof e}\n${at}`);
         return send(res, 500, { error: "internal error" });
       })
-      .finally(() => log(`${req.method} ${(req.url ?? "").split("?")[0]} ${res.statusCode} ${now() - start}ms`));
+      .finally(() => log(`${req.method} ${loggable(req.url)} ${res.statusCode} ${now() - start}ms`));
   });
 }
